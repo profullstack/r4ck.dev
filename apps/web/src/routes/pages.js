@@ -3,6 +3,7 @@ import * as auth from '@r4ck/auth';
 import { config } from '@r4ck/config';
 import * as accounts from '@r4ck/db/accounts';
 import * as credits from '../lib/credits.js';
+import { bulkFilterReason, bulkFilterRefusal } from '../lib/facet-cap.jsx';
 import { accessFor } from '../lib/gate.js';
 import { Denied, notice, render, requireUser, respond, wantsJson } from '../lib/http.js';
 import { profiles } from '../lib/profile.js';
@@ -109,10 +110,13 @@ export function registerPages(app) {
     const params = raw(c);
     const page = Math.max(1, Number(params.page) || 1);
     const limit = Math.min(Number(params.limit) || 25, 100);
-    const r = await svc.runSearch(
-      { ...params, limit, offset: (page - 1) * limit },
-      { access: await accessFor(c) },
-    );
+    const access = await accessFor(c);
+    // Machine-made filter sets from callers with no pass, session or key pay (see facet-cap).
+    if (access.plan === 'anon') {
+      const reason = bulkFilterReason(params);
+      if (reason) return bulkFilterRefusal(c, reason);
+    }
+    const r = await svc.runSearch({ ...params, limit, offset: (page - 1) * limit }, { access });
     if (wantsJson(c)) return c.json(r);
     return c.html(
       await render(<Servers user={c.get('user')} result={r} page={page} params={params} />),
