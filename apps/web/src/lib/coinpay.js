@@ -16,13 +16,22 @@ function mac(payload) {
     .digest('base64url');
 }
 
-export function beginCoinpayLink(userId) {
+/**
+ * Start a CoinPay OAuth round trip. With a user it LINKS CoinPay to that
+ * account; with none (userId null) it is a sign-in, and `next` is where the
+ * callback sends the new session.
+ */
+export function beginCoinpayLink(userId, { next = null } = {}) {
   const { verifier, challenge } = pkce();
   const pending = {
     state: randomToken(),
     nonce: randomToken(),
     verifier,
-    userId: String(userId),
+    userId: userId ? String(userId) : '',
+    next:
+      typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')
+        ? next.slice(0, 300)
+        : null,
     exp: Date.now() + STATE_TTL_MS,
   };
   const payload = Buffer.from(JSON.stringify(pending)).toString('base64url');

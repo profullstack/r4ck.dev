@@ -9,7 +9,8 @@
     "./migrate": "./src/migrate.js",
     "./accounts": "./src/accounts.js",
     "./catalog": "./src/catalog.js",
-    "./search": "./src/search.js"
+    "./search": "./src/search.js",
+    "./billing": "./src/billing.js"
   },
   "dependencies": {
     "@r4ck/config": "workspace:*",

@@ -28,7 +28,8 @@
     "secrets:push": "logicsrc teams push profullstack r4ck-dev prod --env .env"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.3"
+    "@biomejs/biome": "^2.6.3",
+    "@profullstack/x402-client": "^0.4.1"
   },
   "dependencies": {
     "@r4ck/auth": "workspace:*",

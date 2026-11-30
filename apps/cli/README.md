@@ -18,3 +18,18 @@ Zero dependencies, Node 22 or later. `--json` prints the API reply verbatim. Con
 Reads need no key. A free key gives 6,000 requests an hour, 200 rows a page and CSV export. An x402 pass (`coinpay x402 pay https://r4ck.dev/crawl`) removes the allowance.
 
 MIT. Source: https://github.com/profullstack/r4ck.dev
+
+## Rent a GPU (paid from a prepaid balance)
+
+```sh
+r4ck login                         # approve in the browser: Sign in with CoinPay, email link or passkey
+r4ck gpus --gpu "RTX 4090"         # live offers, priced per hour
+r4ck topup 20                      # a CoinPay checkout link: any coin, or PayPal
+r4ck rent <offer> --ssh-key-file ~/.ssh/id_ed25519.pub
+r4ck rentals                       # status, ssh command, what it has cost
+r4ck stop <rental>
+```
+
+Rentals are billed by the minute and keep running while the balance pays for them; at zero the box is destroyed.
+
+**Automatic top-up.** `r4ck autopay` tops the balance up over x402 (USDC on Base) whenever it drops under the threshold you set at r4ck.dev/gpus, never past your daily cap. It signs with *your* key (`X402_PRIVATE_KEY`, a CoinPay agent wallet: register its address at CoinPay to cap what it may spend); the key never leaves your machine and r4ck never holds it. Needs `npm i -g @profullstack/x402-client`.

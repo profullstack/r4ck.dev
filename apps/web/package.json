@@ -7,6 +7,7 @@
   "dependencies": {
     "@profullstack/affiliates": "0.3.0",
     "@profullstack/coinpay-onboard": "0.4.0",
+    "@profullstack/cross-promo": "0.2.1",
     "@profullstack/emailer": "^1.0.3",
     "@profullstack/footer": "latest",
     "@profullstack/profile": "0.1.8",

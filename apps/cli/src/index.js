@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
  * reply verbatim, otherwise a table a person can read. `r4ck mcp` bridges
  * stdio to the site's MCP endpoint so any client gets every tool.
  */
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const DEFAULT_API = process.env.R4CK_API ?? 'https://r4ck.dev';
 const CONFIG_DIR = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'r4ck');
 const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
@@ -46,7 +46,11 @@ export const COMMANDS = [
   },
   { name: 'deals', usage: 'deals', help: 'Hosting deals and stories.' },
   { name: 'stats', usage: 'stats', help: 'What is indexed and when it last synced.' },
-  { name: 'login', usage: 'login [--key r4k_…]', help: 'Store an API key from r4ck.dev/settings.' },
+  {
+    name: 'login',
+    usage: 'login [--paste | --key r4k_…]',
+    help: 'Sign in from the browser (CoinPay, email or passkey) and store a key for this machine.',
+  },
   { name: 'logout', usage: 'logout', help: 'Forget the stored key.' },
   { name: 'whoami', usage: 'whoami', help: 'The account behind the stored key.' },
   {
@@ -70,6 +74,33 @@ export const COMMANDS = [
     usage:
       'webhooks [list|add <url> [--events a,b] [--description d]|update <id> [--url u] [--events a,b] [--on|--off]|rm <id>|test <id>|rotate <id>|secret <id>|deliveries [id]|retry <delivery>]',
     help: 'Signed webhooks for your account: offers matching a saved search, price drops, pass and key changes.',
+  },
+  {
+    name: 'gpus',
+    usage: 'gpus [--gpu "RTX 4090"] [--num-gpus N] [--max-usd-per-hour USD] [--min-gpu-ram-gb GB]',
+    help: 'Live GPU offers you can rent now, priced per hour.',
+  },
+  {
+    name: 'rent',
+    usage: 'rent <offer_id> --ssh-key-file ~/.ssh/id_ed25519.pub [--image pytorch] [--hours N]',
+    help: 'Rent a GPU, billed by the minute from your balance.',
+  },
+  {
+    name: 'rentals',
+    usage: 'rentals [--live]',
+    help: 'Your rentals, how to ssh in, what they cost.',
+  },
+  { name: 'stop', usage: 'stop <rental_id>', help: 'Stop a rental now (the box is destroyed).' },
+  { name: 'balance', usage: 'balance', help: 'Your prepaid balance, burn rate and recent ledger.' },
+  {
+    name: 'topup',
+    usage: 'topup <usd> [--x402 [--key-file f]]',
+    help: 'Add funds: a CoinPay checkout link, or pay now over x402 from your own wallet.',
+  },
+  {
+    name: 'autopay',
+    usage: 'autopay [--once] [--interval 60] [--key-file f]',
+    help: 'Keep the balance topped up over x402 from your CoinPay agent wallet (X402_PRIVATE_KEY), per your /gpus settings.',
   },
   {
     name: 'open',
@@ -262,6 +293,95 @@ const PROVIDER_COLS = [
   { label: 'site', get: (p) => p.domain ?? '' },
 ];
 
+const OFFER_COLS = [
+  { label: 'offer', get: (o) => o.offer_id, right: true },
+  { label: 'gpu', get: (o) => `${o.num_gpus > 1 ? `${o.num_gpus}x ` : ''}${o.gpu_name}` },
+  { label: 'vram', get: (o) => (o.gpu_ram_gb ? `${o.gpu_ram_gb}G` : ''), right: true },
+  { label: 'ram', get: (o) => (o.cpu_ram_gb ? `${Math.round(o.cpu_ram_gb)}G` : ''), right: true },
+  { label: 'where', get: (o) => o.location ?? '' },
+  { label: 'usd/h', get: (o) => `$${o.price_usd_per_hour.toFixed(3)}`, right: true },
+];
+const RENTAL_COLS = [
+  { label: 'id', get: (r) => r.id },
+  { label: 'gpu', get: (r) => r.gpu_name },
+  { label: 'status', get: (r) => r.status },
+  { label: 'usd/h', get: (r) => `$${r.price_usd_per_hour.toFixed(3)}`, right: true },
+  { label: 'billed', get: (r) => `$${r.billed_usd.toFixed(3)}`, right: true },
+  {
+    label: 'ssh',
+    get: (r) => r.ssh ?? (r.status === 'creating' ? 'booting' : (r.end_reason ?? '')),
+  },
+];
+const burnLine = (r) =>
+  `balance $${r.balance_usd.toFixed(2)}${r.burn_usd_per_hour ? ` · burning $${r.burn_usd_per_hour.toFixed(3)}/h · ~${r.hours_left.toFixed(1)} h left` : ''}`;
+
+/**
+ * RFC 8628 device login: show a code, the person approves it at r4ck.dev/device
+ * (signed in with CoinPay, an email link or a passkey), and an r4k_ key comes back.
+ */
+export async function deviceLogin({ client, stderr, sleep }) {
+  const d = await client.post('/api/v1/device/code', { client_name: `r4ck CLI ${VERSION}` });
+  stderr.write(
+    `Open ${d.verification_uri_complete}\nand approve the code ${d.user_code} (sign in with CoinPay if asked).\n`,
+  );
+  const wait = (ms) => new Promise((r) => setTimeout(r, sleep === undefined ? ms : Number(sleep)));
+  let every = (d.interval ?? 5) * 1000;
+  const until = Date.now() + (d.expires_in ?? 600) * 1000;
+  while (Date.now() < until) {
+    await wait(every);
+    try {
+      const t = await client.post('/api/v1/device/token', { device_code: d.device_code });
+      return t.access_token;
+    } catch (err) {
+      const code = err.body?.error;
+      if (code === 'authorization_pending') continue;
+      if (code === 'slow_down') {
+        every += 5000;
+        continue;
+      }
+      if (code === 'access_denied') throw new Error('login denied in the browser');
+      if (code === 'expired_token') break;
+      throw err;
+    }
+  }
+  throw new Error('the code expired before it was approved; run `r4ck login` again');
+}
+
+/**
+ * Pay a balance top-up over x402 with the account's OWN key (a CoinPay agent
+ * wallet): @profullstack/x402-client signs an EIP-3009 USDC transfer here; the
+ * key never leaves this machine, and CoinPay enforces the agent's caps.
+ */
+export async function payTopup({ client, usd, flags = {}, fetchImpl = fetch, lib = null }) {
+  let x402 = lib;
+  if (!x402) {
+    try {
+      x402 = await import('@profullstack/x402-client');
+    } catch {
+      throw new Error(
+        'x402 payments need @profullstack/x402-client: npm i -g @profullstack/x402-client',
+      );
+    }
+  }
+  let key = process.env.X402_PRIVATE_KEY;
+  if (flags.keyFile) key = (await readFile(String(flags.keyFile), 'utf8')).trim();
+  if (!key)
+    throw new Error('set X402_PRIVATE_KEY (your CoinPay agent wallet key) or pass --key-file');
+  const payer = x402.createClient({
+    key,
+    maxUsd: usd + 0.01,
+    budgetUsd: usd + 0.01,
+    fetch: fetchImpl,
+    userAgent: `r4ck-cli/${VERSION}`,
+  });
+  const r = await payer.pay(`${client.base}/api/v1/balance/topup?usd=${usd}`, {
+    init: { method: 'POST', headers: { authorization: `Bearer ${client.key}` } },
+  });
+  if (r.status !== 200)
+    throw new Error(`top-up answered ${r.status}: ${JSON.stringify(r.body).slice(0, 200)}`);
+  return r;
+}
+
 function printSearch(r, { facets = false } = {}) {
   const out = [];
   if (r.understood?.length) out.push(`understood: ${r.understood.join(', ')}`);
@@ -407,6 +527,12 @@ export async function run(
     }
     case 'login': {
       let k = flags.key;
+      if (!k && !flags.paste)
+        k = await deviceLogin({
+          client: makeClient({ api, fetchImpl }),
+          stderr,
+          sleep: flags.sleep,
+        });
       if (!k) {
         const rl = createInterface({ input: stdin, output: stderr });
         k = await new Promise((res) =>
@@ -421,7 +547,9 @@ export async function run(
       cfg.api = api;
       cfg.keys = { ...(cfg.keys ?? {}), [api]: k };
       await writeConfig(cfg);
-      return say(`Signed in as ${me.email}. Key stored in ${CONFIG_FILE}.`);
+      return say(
+        `Signed in as ${String(me.email).endsWith('.invalid') ? 'your CoinPay account' : me.email}. Key stored in ${CONFIG_FILE}.`,
+      );
     }
     case 'logout': {
       delete cfg.keys?.[api];
@@ -579,6 +707,102 @@ export async function run(
           );
         default:
           throw new Error(`webhooks: unknown subcommand ${sub}`);
+      }
+    }
+    case 'gpus': {
+      const r = await client.get(`/api/v1/gpus/offers?${queryFrom(flags)}`);
+      return flags.json
+        ? json(r)
+        : say(r.offers.length ? table(r.offers, OFFER_COLS) : '(no offer matches right now)');
+    }
+    case 'rent': {
+      const file = String(flags.sshKeyFile ?? join(homedir(), '.ssh', 'id_ed25519.pub'));
+      const sshKey = String(flags.sshKey ?? (await readFile(file, 'utf8').catch(() => ''))).trim();
+      if (!sshKey)
+        throw new Error('rent needs --ssh-key-file <your .pub> (or --ssh-key "ssh-ed25519 ...")');
+      const r = await client.post('/api/v1/rentals', {
+        offer_id: rest[0] ?? flags.offer,
+        ssh_key: sshKey,
+        image: flags.image,
+        hours: flags.hours,
+        gpu: flags.gpu,
+        max_usd_per_hour: flags.maxUsdPerHour,
+      });
+      return flags.json
+        ? json(r)
+        : say(
+            `Renting ${r.rental.gpu_name} at $${r.rental.price_usd_per_hour.toFixed(3)}/h: ${r.rental.id}\nIt boots in a few minutes; \`r4ck rentals\` shows how to ssh in.`,
+          );
+    }
+    case 'rentals': {
+      const r = await client.get(`/api/v1/rentals${flags.live ? '?live=1' : ''}`);
+      if (flags.json) return json(r);
+      return say(
+        `${r.rentals.length ? table(r.rentals, RENTAL_COLS) : '(no rentals)'}\n\n${burnLine(r)}`,
+      );
+    }
+    case 'stop': {
+      if (!rest[0]) throw new Error('stop <rental_id>');
+      const r = await client.del(`/api/v1/rentals/${encodeURIComponent(rest[0])}`);
+      return flags.json
+        ? json(r)
+        : say(
+            `${r.rental.id}: ${r.rental.status}${r.rental.end_reason ? ` (${r.rental.end_reason})` : ''}`,
+          );
+    }
+    case 'balance': {
+      const r = await client.get('/api/v1/balance');
+      if (flags.json) return json(r);
+      return say(
+        [
+          burnLine(r),
+          `autopay: top up $${r.autopay.topup_usd} when under $${r.autopay.low_balance_usd}, at most $${r.autopay.max_topup_per_day_usd}/day (${client.base}/gpus#autopay)`,
+          '',
+          ...r.ledger.map(
+            (l) =>
+              `${String(l.created_at).slice(0, 16)}  ${pad((l.amount_usd >= 0 ? '+' : '') + l.amount_usd.toFixed(4), 10, true)}  ${l.memo ?? l.kind}`,
+          ),
+        ].join('\n'),
+      );
+    }
+    case 'topup': {
+      const usd = Number(rest[0] ?? flags.usd);
+      if (!(usd >= 1)) throw new Error('topup <usd> (at least 1)');
+      if (!flags.x402) {
+        const r = await client.post('/api/v1/balance/checkout', { amount_usd: usd });
+        return flags.json
+          ? json(r)
+          : say(`Pay $${usd.toFixed(2)} with any CoinPay wallet (or PayPal):\n${r.url}`);
+      }
+      const r = await payTopup({ client, usd, flags, fetchImpl });
+      return flags.json
+        ? json(r)
+        : say(
+            `Paid $${usd.toFixed(2)} over x402 from ${r.payer}. Balance $${r.body.balance_usd.toFixed(2)}.`,
+          );
+    }
+    case 'autopay': {
+      const interval = Math.max(15, Number(flags.interval ?? 60)) * 1000;
+      for (;;) {
+        try {
+          const b = await client.get('/api/v1/balance');
+          if (b.balance_usd < b.autopay.low_balance_usd) {
+            const usd = b.autopay.topup_usd;
+            const r = await payTopup({ client, usd, flags, fetchImpl });
+            say(
+              `${new Date().toISOString()} balance $${b.balance_usd.toFixed(2)} < $${b.autopay.low_balance_usd}: paid $${usd.toFixed(2)} from ${r.payer}; balance $${r.body.balance_usd.toFixed(2)}`,
+            );
+          } else if (flags.once || flags.verbose) {
+            say(
+              `${new Date().toISOString()} balance $${b.balance_usd.toFixed(2)}: nothing to do (threshold $${b.autopay.low_balance_usd})`,
+            );
+          }
+        } catch (err) {
+          stderr.write(`${new Date().toISOString()} autopay: ${err.message}\n`);
+          if (flags.once) return 1;
+        }
+        if (flags.once) return;
+        await new Promise((r) => setTimeout(r, interval));
       }
     }
     case 'open': {

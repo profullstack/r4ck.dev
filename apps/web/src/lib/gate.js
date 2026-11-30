@@ -15,6 +15,8 @@ import { Denied } from './http.js';
  * allowance is answered 402 with the offer, never a bare 429: the caller has
  * just shown it wants more, and is still holding the request open.
  */
+export const TOPUP_PATH = '/api/v1/balance/topup';
+
 export const OPEN_PATHS = [
   '/llms.txt',
   '/install.sh',
@@ -94,6 +96,11 @@ export async function gate(c, next) {
   if (/GoogleOther/i.test(c.req.header('user-agent') ?? '') && c.req.path !== '/robots.txt') {
     return c.text('GoogleOther is refused here; see /robots.txt\n', 403);
   }
+  // The balance top-up sells its own x402 offer (any amount, credited to the
+  // account). The site gateway answers EVERY proof it sees as a crawl-pass
+  // purchase, so it must never see this one. The route requires an account and
+  // stays metered by meterApi.
+  if (c.req.path === TOPUP_PATH) return next();
   const answer = await gateway.handle(c.req.raw);
   if (answer) return answer;
   const over = await throttle.handle(c.req.raw);

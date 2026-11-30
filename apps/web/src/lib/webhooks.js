@@ -23,6 +23,10 @@ export const EVENT_TYPES = [
   'pass.granted',
   'api_key.created',
   'api_key.revoked',
+  'balance.credited',
+  'balance.low',
+  'rental.created',
+  'rental.ended',
 ];
 
 export const EVENT_HELP = {
@@ -32,6 +36,10 @@ export const EVENT_HELP = {
   'pass.granted': 'Days of the pass were added to your account (credit code or invite).',
   'api_key.created': 'An API key was made on your account.',
   'api_key.revoked': 'An API key on your account was revoked.',
+  'balance.credited': 'Funds were added to your balance (CoinPay checkout or x402).',
+  'balance.low': 'Your balance is under your low-balance threshold while GPUs run.',
+  'rental.created': 'A GPU rental was started.',
+  'rental.ended': 'A GPU rental ended (stopped, end time, or the balance ran out).',
 };
 
 /**
