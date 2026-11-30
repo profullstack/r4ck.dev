@@ -76,11 +76,15 @@ export function GpusPage({
       ) : (
         <section class="panel">
           <p>
-            <a class="button primary" href="/auth/coinpay/login?next=/gpus">
-              Sign in with CoinPay
-            </a>{' '}
+            {config.coinpayOAuth.clientId ? (
+              <>
+                <a class="button primary" href="/auth/coinpay/login?next=/gpus">
+                  Sign in with CoinPay
+                </a>{' '}
+              </>
+            ) : null}
             <a class="button ghost" href="/login?next=/gpus">
-              Other ways to sign in
+              {config.coinpayOAuth.clientId ? 'Other ways to sign in' : 'Sign in to rent'}
             </a>
           </p>
         </section>
