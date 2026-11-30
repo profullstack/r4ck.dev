@@ -29,11 +29,42 @@ export const config = Object.freeze({
   siteHost: new URL(siteUrl).host,
   port: num(env.PORT, 3000),
   roles: list(env.ROLES ?? 'web,worker'),
-  databaseUrl: env.DATABASE_URL ?? (isTest ? 'postgres://r4ck:r4ck@localhost:5442/r4ck' : ''),
+  // Tests that need a database set DATABASE_URL (CI and docker-compose do) and skip
+  // without it; this default only lets modules that open a pool load. No password
+  // in the literal: the credential scan rightly reads one as a leaked secret.
+  databaseUrl: env.DATABASE_URL ?? (isTest ? 'postgres://r4ck@localhost:5442/r4ck' : ''),
   coinpayOAuth: {
     clientId: env.COINPAY_OAUTH_CLIENT_ID ?? '',
     clientSecret: env.COINPAY_OAUTH_CLIENT_SECRET ?? '',
     redirectUri: `${siteUrl}/auth/coinpay/callback`,
+  },
+  /**
+   * CoinPay as a merchant: hosted checkouts that top up the prepaid balance,
+   * and the webhook that credits them. COINPAY_API_URL is the site origin
+   * (no /api suffix), the same value the vaults hold.
+   */
+  coinpay: {
+    base: (env.COINPAY_API_URL ?? 'https://coinpayportal.com')
+      .replace(/\/api\/?$/, '')
+      .replace(/\/$/, ''),
+    apiKey: env.COINPAY_API_KEY ?? '',
+    webhookSecret: env.COINPAY_WEBHOOK_SECRET ?? '',
+  },
+  /** GPU rentals: bought on the house provider account, sold by the minute from the balance. */
+  rentals: {
+    enabled: bool(env.RENTALS_ENABLED, true),
+    vastKey: env.VAST_API_KEY ?? '',
+    // What the account pays over provider cost, e.g. 0.2 = 20%.
+    margin: num(env.RENTAL_MARGIN, 0.2),
+    // Never rent on a house account holding less than this, or less than this many hours of all live rentals.
+    houseFloorUsd: num(env.RENTAL_HOUSE_FLOOR_USD, 5),
+    houseRunwayHours: num(env.RENTAL_HOUSE_RUNWAY_HOURS, 12),
+    // A rental needs at least this many hours of its price in the balance to start.
+    minPrepaidHours: num(env.RENTAL_MIN_PREPAID_HOURS, 1),
+    maxUsdPerHour: num(env.RENTAL_MAX_USD_PER_HOUR, 4),
+    maxLivePerAccount: num(env.RENTAL_MAX_LIVE_PER_ACCOUNT, 4),
+    tickSeconds: num(env.RENTAL_TICK_SECONDS, 60),
+    bootTimeoutMinutes: num(env.RENTAL_BOOT_TIMEOUT_MINUTES, 20),
   },
   adminEmails: list(env.ADMIN_EMAILS).map((e) => e.toLowerCase()),
   session: { cookie: 'r4k_session', ttlDays: num(env.SESSION_TTL_DAYS, 90) },

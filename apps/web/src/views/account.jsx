@@ -54,6 +54,17 @@ export function SignIn({
           </p>
         ) : (
           <>
+            {config.coinpayOAuth.clientId ? (
+              <p>
+                <a
+                  class="button primary"
+                  href={`/auth/coinpay/login${next ? `?next=${encodeURIComponent(next)}` : ''}`}
+                >
+                  {signup ? 'Sign up with CoinPay' : 'Sign in with CoinPay'}
+                </a>{' '}
+                <span class="muted small">or with an emailed link:</span>
+              </p>
+            ) : null}
             <form method="post" action="/api/auth/magic" class="stack">
               <input type="hidden" name="next" value={next ?? '/settings'} />
               {signup ? <input type="hidden" name="mode" value="signup" /> : null}

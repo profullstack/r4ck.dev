@@ -30,6 +30,13 @@ const inviteFrom = (c) => {
 };
 const clearCookie = (c, name) => setCookie(c, name, '', { path: '/', maxAge: 0 });
 
+/** The address an account made by CoinPay sign-in carries: `.invalid` can never receive mail. */
+export const coinpayPlaceholderEmail = (sub) =>
+  `coinpay-${String(sub)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '-')
+    .slice(0, 60)}@coinpay.invalid`;
+
 export function registerAuth(app) {
   app.get('/login', async (c) => {
     if (c.get('user')) return c.redirect(c.req.query('next') ?? '/settings', 303);
@@ -53,6 +60,17 @@ export function registerAuth(app) {
     return c.redirect(url, 302);
   });
 
+  /** Sign in (or sign up) with CoinPay: no account needed first. */
+  app.get('/auth/coinpay/login', (c) => {
+    const next = c.req.query('next') ?? '/gpus';
+    if (c.get('user')) return c.redirect(next.startsWith('/') ? next : '/gpus', 303);
+    if (!config.coinpayOAuth.clientId || !config.coinpayOAuth.clientSecret)
+      return c.redirect('/login?error=CoinPay%20sign-in%20is%20not%20configured', 303);
+    const { url, cookie } = beginCoinpayLink(null, { next });
+    setCookie(c, COINPAY_STATE_COOKIE, cookie, coinpayStateCookieOptions());
+    return c.redirect(url, 302);
+  });
+
   app.get('/auth/coinpay/callback', async (c) => {
     const user = c.get('user');
     const pending = readCoinpayLink(getCookie(c, COINPAY_STATE_COOKIE));
@@ -60,14 +78,16 @@ export function registerAuth(app) {
       ...coinpayStateCookieOptions(0),
       path: '/auth/coinpay',
     });
-    const fail = (reason) => c.redirect(`/settings?error=coinpay_${reason}`, 303);
-    if (
-      !user ||
-      !pending ||
-      pending.userId !== String(user.id) ||
-      !sameCoinpayState(pending.state, c.req.query('state'))
-    )
-      return fail('state');
+    const signin = Boolean(pending) && pending.userId === '';
+    const fail = (reason) =>
+      signin
+        ? c.redirect(
+            `/login?error=${encodeURIComponent(`CoinPay sign-in failed (${reason})`)}`,
+            303,
+          )
+        : c.redirect(`/settings?error=coinpay_${reason}`, 303);
+    if (!pending || !sameCoinpayState(pending.state, c.req.query('state'))) return fail('state');
+    if (!signin && (!user || pending.userId !== String(user.id))) return fail('state');
     if (c.req.query('error')) return fail('denied');
     const code = c.req.query('code');
     if (!code) return fail('failed');
@@ -92,6 +112,44 @@ export function registerAuth(app) {
     } catch (error) {
       console.error('[auth] CoinPay link failed:', error instanceof Error ? error.message : error);
       return fail('failed');
+    }
+
+    if (signin) {
+      /*
+       * Bind by `sub` only. CoinPay's email is unverified (email_verified is
+       * always false), so it never finds, merges or creates an account by
+       * address: a new CoinPay user gets an account of its own, under a
+       * placeholder address that can never receive mail.
+       */
+      try {
+        const bySub = await accounts.coinpayIdentityBySub(who.sub);
+        let userId = bySub?.user_id ?? null;
+        if (!userId) {
+          const created = await accounts.findOrCreateUser(coinpayPlaceholderEmail(who.sub));
+          const linked = await accounts.linkCoinpayIdentity({
+            userId: created.id,
+            sub: who.sub,
+            email: who.email,
+            name: who.name,
+            openprofileUrl: who.openprofileUrl,
+          });
+          if (!linked) return fail('already_linked');
+          userId = created.id;
+        }
+        const sessionId = await accounts.startSession({
+          userId,
+          ttlDays: config.session.ttlDays,
+          userAgent: c.req.header('user-agent') ?? null,
+        });
+        c.header('set-cookie', auth.sessionCookie(sessionId));
+        return c.redirect(pending.next ?? '/gpus', 303);
+      } catch (error) {
+        console.error(
+          '[auth] CoinPay sign-in failed:',
+          error instanceof Error ? error.message : error,
+        );
+        return fail('failed');
+      }
     }
 
     const bySub = await accounts.coinpayIdentityBySub(who.sub);
