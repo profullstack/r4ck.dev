@@ -29,7 +29,10 @@ export const config = Object.freeze({
   siteHost: new URL(siteUrl).host,
   port: num(env.PORT, 3000),
   roles: list(env.ROLES ?? 'web,worker'),
-  databaseUrl: env.DATABASE_URL ?? (isTest ? 'postgres://r4ck:r4ck@localhost:5442/r4ck' : ''),
+  // Tests that need a database set DATABASE_URL (CI and docker-compose do) and skip
+  // without it; this default only lets modules that open a pool load. No password
+  // in the literal: the credential scan rightly reads one as a leaked secret.
+  databaseUrl: env.DATABASE_URL ?? (isTest ? 'postgres://r4ck@localhost:5442/r4ck' : ''),
   coinpayOAuth: {
     clientId: env.COINPAY_OAUTH_CLIENT_ID ?? '',
     clientSecret: env.COINPAY_OAUTH_CLIENT_SECRET ?? '',
