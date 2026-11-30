@@ -19,7 +19,12 @@ if (!url) {
   const gpus = await import('../apps/web/src/routes/gpus.js');
   const rentals = await import('../apps/web/src/lib/rentals.js');
   const { coinpayPlaceholderEmail } = await import('../apps/web/src/routes/auth.js');
-  const { signWebhook } = await import('@profullstack/coinpay-onboard');
+  // CoinPay's signature: X-CoinPay-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "t.rawBody">.
+  const { createHmac } = await import('node:crypto');
+  const signWebhook = (raw, secret) => {
+    const t = Math.floor(Date.now() / 1000);
+    return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex')}`;
+  };
   const vastLib = await import('../apps/web/src/lib/vast.js');
   await migrate();
 
