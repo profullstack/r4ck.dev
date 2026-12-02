@@ -233,7 +233,16 @@ export function Server({ user, detail }) {
           {s.price.hourly_usd ? (
             <span class="muted small">≈ {fmtMoney(s.price.hourly_usd)}/hour</span>
           ) : null}
-          <Outbound class="button primary" url={s.url} domain={s.provider.domain}>
+          {s.rent_url ? (
+            <a class="button primary" href={s.rent_url} rel="noopener">
+              Rent by the hour on c0mpute.com ↗
+            </a>
+          ) : null}
+          <Outbound
+            class={s.rent_url ? 'button ghost' : 'button primary'}
+            url={s.url}
+            domain={s.provider.domain}
+          >
             Order at {s.provider.domain ?? s.provider.name} ↗
           </Outbound>
           <label class="compare-toggle">

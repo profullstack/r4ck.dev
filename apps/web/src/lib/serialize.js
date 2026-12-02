@@ -1,5 +1,6 @@
 import { config } from '@r4ck/config';
 import { countryName, paramsFrom, ramGb } from '@r4ck/core';
+import { rentUrlForServer } from './c0mpute.js';
 
 /** The JSON shapes the API, the CLI and the MCP tools all return. */
 export function serverOut(s) {
@@ -58,6 +59,8 @@ export function serverOut(s) {
     synced_at: s.synced_at,
     nichedb: `${config.nichedb.url}/i/${s.nichedb_id}`,
     page: `${config.siteUrl}/servers/${s.id}`,
+    // GPU offers c0mpute.com rents by the hour (Vast.ai, Thunder Compute); null otherwise.
+    rent_url: rentUrlForServer(s),
   };
 }
 

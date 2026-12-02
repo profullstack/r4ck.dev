@@ -10,6 +10,7 @@ import * as auth from '@r4ck/auth';
 import { config } from '@r4ck/config';
 import { coinpayIdentityForUser, getUserById } from '@r4ck/db/accounts';
 import * as billing from '@r4ck/db/billing';
+import { C0MPUTE_RENT, MOVED, rentUrl } from '../lib/c0mpute.js';
 import { coinpayFetch } from '../lib/coinpay-ua.js';
 import { Denied, notice, render, requireUser, respond } from '../lib/http.js';
 import { sendTopupReceipt } from '../lib/mail.js';
@@ -42,6 +43,22 @@ const bodyOf = async (c) => {
   if (ct.includes('application/json')) return c.req.json().catch(() => ({}));
   if (ct.includes('form')) return c.req.parseBody();
   return {};
+};
+
+/** A r4ck /gpus offer id is a Vast bundle id; c0mpute ids carry the provider ("vast:123"). */
+const c0mputeOffer = (id) => {
+  const s = String(id ?? '').trim();
+  if (!s) return null;
+  return s.includes(':') ? s : `vast:${s}`;
+};
+
+const isForm = (c) => (c.req.header('content-type') ?? '').includes('form');
+
+/** New top-ups stop with new rentals: a balance here can no longer buy anything new. */
+const TOPUPS_CLOSED = {
+  ...MOVED,
+  error:
+    'Top-ups are closed: GPU renting moved to c0mpute.com. Your r4ck balance and history stay readable here.',
 };
 
 /** The secrets the routes read, overridable by tests (config itself is frozen at boot). */
@@ -227,6 +244,10 @@ export function registerGpus(app) {
   /** Top up through a CoinPay hosted checkout: any coin or PayPal, paid by a person. */
   const checkout = async (c) => {
     const user = requireUser(c);
+    if (!rentals.rentalSwitch.enabled) {
+      if (isForm(c)) return c.redirect(C0MPUTE_RENT, 303);
+      return c.json(TOPUPS_CLOSED, 410);
+    }
     if (!gpuOptions.checkout)
       throw new Denied('Card and wallet checkout is not configured here; use x402 top-up', 409);
     const b = await bodyOf(c);
@@ -332,6 +353,7 @@ export function registerGpus(app) {
    */
   app.on(['GET', 'POST'], '/api/v1/balance/topup', async (c) => {
     const user = requireUser(c);
+    if (!rentals.rentalSwitch.enabled) return c.json(TOPUPS_CLOSED, 410);
     if (!gpuOptions.x402Key || !gpuOptions.payTo)
       throw new Denied('x402 top-up is not configured here', 409);
     const usd = usdFrom(c.req.query('usd'));
@@ -385,7 +407,14 @@ export function registerGpus(app) {
     return c.json({
       offers: rows.map(rentals.publicOffer),
       images: Object.keys(IMAGES),
-      margin: config.rentals.margin,
+      margin: rentals.activeMargin(),
+      ...(rentals.rentalSwitch.enabled
+        ? {}
+        : {
+            note: 'Prices are the provider price. Rent on c0mpute.com: each offer has a rent_url; c0mpute sets the final price.',
+            rent_at: MOVED.rent_at,
+            api: MOVED.api,
+          }),
     });
   });
 
@@ -396,6 +425,13 @@ export function registerGpus(app) {
   });
 
   const create = async (c) => {
+    if (!rentals.rentalSwitch.enabled) {
+      // Renting moved to c0mpute.com: no account needed here to be told where.
+      const b = await bodyOf(c);
+      const at = rentUrl(c0mputeOffer(b.offer_id));
+      if (isForm(c)) return c.redirect(at, 303);
+      return c.json({ ...MOVED, rent_url: at }, 410);
+    }
     const user = requireUser(c);
     const r = await rentals.rent(user, await bodyOf(c));
     return respond(c, {
@@ -407,6 +443,8 @@ export function registerGpus(app) {
   };
   app.post('/api/v1/rentals', create);
   app.post('/gpus/rent', create);
+  // Old bookmarks and agents that GET the rent form land on c0mpute.
+  app.get('/gpus/rent', (c) => c.redirect(rentUrl(c0mputeOffer(c.req.query('offer'))), 301));
 
   app.get('/api/v1/rentals/:id', async (c) => {
     const user = requireUser(c);
@@ -467,8 +505,11 @@ export function registerGpus(app) {
           query={c.req.query()}
           data={data}
           images={Object.keys(IMAGES)}
-          checkoutEnabled={gpuOptions.checkout}
-          x402Enabled={Boolean(gpuOptions.x402Key && gpuOptions.payTo)}
+          renting={rentals.rentalSwitch.enabled}
+          checkoutEnabled={rentals.rentalSwitch.enabled && gpuOptions.checkout}
+          x402Enabled={
+            rentals.rentalSwitch.enabled && Boolean(gpuOptions.x402Key && gpuOptions.payTo)
+          }
           notice={checkoutNotice ?? n.notice}
           error={n.error}
         />,

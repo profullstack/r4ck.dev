@@ -1,6 +1,11 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 /**
+ * GPU renting moved to c0mpute.com: by default every rent surface hands off
+ * there, new top-ups are closed, and live rentals are still billed and ended.
+ * The legacy blocks below switch r4ck's own renting back on to keep the
+ * billing paths covered.
+ *
  * GPU rentals end to end over the Hono app and a real Postgres: device login
  * for the CLI, the prepaid balance (CoinPay checkout + signed webhook, x402
  * top-up), and rentals billed by the minute on a fake Vast, destroyed when the
@@ -26,7 +31,18 @@ if (!url) {
     return `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex')}`;
   };
   const vastLib = await import('../apps/web/src/lib/vast.js');
+  const handoff = await import('../apps/web/src/lib/c0mpute.js');
+  const { config } = await import('@r4ck/config');
   await migrate();
+  // Legacy blocks turn r4ck's own renting on; everything else sees the default (off).
+  const renting = () => {
+    beforeEach(() => {
+      rentals.rentalSwitch.enabled = true;
+    });
+    afterEach(() => {
+      rentals.rentalSwitch.enabled = false;
+    });
+  };
 
   const DOMAIN = 'gpus.test.r4ck';
   const path = (link) => link.replace(/^https?:\/\/[^/]+/, '');
@@ -139,7 +155,8 @@ if (!url) {
     expect(coinpayPlaceholderEmail('u_94ECa8/..x')).toBe('coinpay-u-94eca8---x@coinpay.invalid');
   });
 
-  describe('balance top-ups', () => {
+  describe('balance top-ups (legacy, renting switched on)', () => {
+    renting();
     test('x402: 402 offer, settle credits once per proof, daily cap holds', async () => {
       const { session, user } = await signUp();
       Object.assign(gpus.gpuOptions, {
@@ -245,50 +262,52 @@ if (!url) {
     });
   });
 
-  describe('rentals', () => {
-    function fakeVast() {
-      const state = { funds: 100, instances: new Map(), destroyed: [], next: 9000 };
-      return Object.assign(state, {
-        funds: async () => state.fundsValue ?? 100,
-        offers: async ({ maxUsdPerHour }) =>
-          [
-            {
-              offer_id: '111',
-              gpu_name: 'RTX 4090',
-              num_gpus: 1,
-              gpu_ram_gb: 24,
-              cpu_ram_gb: 64,
-              location: 'US',
-              cost_usd_per_hour: 0.3,
-            },
-            {
-              offer_id: '222',
-              gpu_name: 'RTX 3090',
-              num_gpus: 1,
-              gpu_ram_gb: 24,
-              cpu_ram_gb: 32,
-              location: 'CA',
-              cost_usd_per_hour: 0.1,
-            },
-          ].filter((o) => o.cost_usd_per_hour <= maxUsdPerHour),
-        create: async (_offerId, { onstart }) => {
-          expect(onstart).toContain('ssh-ed25519');
-          const id = String(state.next++);
-          state.instances.set(id, {
-            state: 'running',
-            ssh_host: 'ssh5.vast.ai',
-            ssh_port: 12345,
-            public_ip: '1.2.3.4',
-          });
-          return id;
-        },
-        status: async (id) => state.instances.get(id) ?? { state: 'gone' },
-        destroy: async (id) => {
-          state.destroyed.push(id);
-          state.instances.delete(id);
-        },
-      });
-    }
+  function fakeVast() {
+    const state = { funds: 100, instances: new Map(), destroyed: [], next: 9000 };
+    return Object.assign(state, {
+      funds: async () => state.fundsValue ?? 100,
+      offers: async ({ maxUsdPerHour }) =>
+        [
+          {
+            offer_id: '111',
+            gpu_name: 'RTX 4090',
+            num_gpus: 1,
+            gpu_ram_gb: 24,
+            cpu_ram_gb: 64,
+            location: 'US',
+            cost_usd_per_hour: 0.3,
+          },
+          {
+            offer_id: '222',
+            gpu_name: 'RTX 3090',
+            num_gpus: 1,
+            gpu_ram_gb: 24,
+            cpu_ram_gb: 32,
+            location: 'CA',
+            cost_usd_per_hour: 0.1,
+          },
+        ].filter((o) => o.cost_usd_per_hour <= maxUsdPerHour),
+      create: async (_offerId, { onstart }) => {
+        expect(onstart).toContain('ssh-ed25519');
+        const id = String(state.next++);
+        state.instances.set(id, {
+          state: 'running',
+          ssh_host: 'ssh5.vast.ai',
+          ssh_port: 12345,
+          public_ip: '1.2.3.4',
+        });
+        return id;
+      },
+      status: async (id) => state.instances.get(id) ?? { state: 'gone' },
+      destroy: async (id) => {
+        state.destroyed.push(id);
+        state.instances.delete(id);
+      },
+    });
+  }
+
+  describe('rentals (legacy, renting switched on)', () => {
+    renting();
 
     test('needs a prepaid hour, runs, bills by the minute, and is destroyed at zero', async () => {
       const v = fakeVast();
@@ -462,7 +481,8 @@ if (!url) {
       expect(await pending).toMatch(/^r4k_/);
     });
 
-    test('`r4ck autopay --once` pays the top-up over x402 with a real EIP-3009 signature', async () => {
+    test('payTopup (legacy autopay) pays over x402 with a real EIP-3009 signature', async () => {
+      rentals.rentalSwitch.enabled = true;
       const { payTopup, makeClient } = await cli();
       const x402 = await import('@profullstack/x402-client');
       const { user } = await signUp();
@@ -501,10 +521,12 @@ if (!url) {
       expect(seen.expected.payTo).toBe(gpus.gpuOptions.payTo);
       expect(seen.payment.payload.signature).toMatch(/^0x[0-9a-f]{130}$/i);
       delete process.env.X402_PRIVATE_KEY;
+      rentals.rentalSwitch.enabled = false;
     });
   });
 
-  test('pages render', async () => {
+  test('pages render (legacy, renting switched on)', async () => {
+    rentals.rentalSwitch.enabled = true;
     rentals.resetHouseCache();
     const anon = await app.request('/gpus', { headers: { accept: 'text/html' } });
     expect(anon.status).toBe(200);
@@ -514,6 +536,212 @@ if (!url) {
     const html = await mine.text();
     expect(html).toContain('Balance: $0.00');
     expect(html).toContain('Automatic top-up');
+    rentals.rentalSwitch.enabled = false;
+  });
+
+  describe('c0mpute hand-off (the default)', () => {
+    const anonJson = (p, body) =>
+      app.request(p, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    test('r4ck renting is off unless RENTALS_ENABLED says otherwise', () => {
+      if (process.env.RENTALS_ENABLED === undefined) expect(config.rentals.enabled).toBe(false);
+      expect(rentals.rentalSwitch.enabled).toBe(false);
+    });
+
+    test('POST /api/v1/rentals answers 410 with where to rent, no account needed', async () => {
+      const r = await anonJson('/api/v1/rentals', { offer_id: '222', ssh_key: KEY });
+      expect(r.status).toBe(410);
+      const b = await json(r);
+      expect(b.rent_at).toBe('https://c0mpute.com/rent/gpu');
+      expect(b.api).toBe('https://c0mpute.com/api/v1/gpus/rentals');
+      expect(b.rent_url).toBe('https://c0mpute.com/rent/gpu?offer=vast%3A222');
+      expect(b.error).toContain('c0mpute.com');
+      // An id that already names its provider passes through.
+      const t = await json(await anonJson('/api/v1/rentals', { offer_id: 'thunder:h100_x1' }));
+      expect(t.rent_url).toBe('https://c0mpute.com/rent/gpu?offer=thunder%3Ah100_x1');
+      const none = await json(await anonJson('/api/v1/rentals', {}));
+      expect(none.rent_url).toBe('https://c0mpute.com/rent/gpu');
+    });
+
+    test('the /gpus rent form redirects to c0mpute; a GET of it 301s there', async () => {
+      const form = await app.request('/gpus/rent', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'offer_id=111&ssh_key=x',
+      });
+      expect(form.status).toBe(303);
+      expect(form.headers.get('location')).toBe('https://c0mpute.com/rent/gpu?offer=vast%3A111');
+      const get = await app.request('/gpus/rent?offer=111');
+      expect(get.status).toBe(301);
+      expect(get.headers.get('location')).toBe('https://c0mpute.com/rent/gpu?offer=vast%3A111');
+    });
+
+    test('offers carry a c0mpute rent_url and the provider price', async () => {
+      rentals.setVast(fakeVast());
+      const r = await json(await call('/api/v1/gpus/offers?max_usd_per_hour=1'));
+      expect(r.offers.map((o) => o.price_usd_per_hour)).toEqual([0.3, 0.1]);
+      expect(r.offers[0].rent_url).toBe('https://c0mpute.com/rent/gpu?offer=vast%3A111');
+      expect(r.margin).toBe(0);
+      expect(r.rent_at).toBe('https://c0mpute.com/rent/gpu');
+    });
+
+    test('new top-ups are closed; the balance stays readable', async () => {
+      const { session, user } = await signUp();
+      Object.assign(gpus.gpuOptions, {
+        checkout: true,
+        x402Key: 'x402_test',
+        payTo: '0x000000000000000000000000000000000000dEaD',
+      });
+      const x402 = await call('/api/v1/balance/topup?usd=5', { session });
+      expect(x402.status).toBe(410);
+      expect((await json(x402)).rent_at).toBe('https://c0mpute.com/rent/gpu');
+      const co = await call('/api/v1/balance/checkout', {
+        session,
+        method: 'POST',
+        body: { amount_usd: 5 },
+      });
+      expect(co.status).toBe(410);
+      await billing.post({
+        userId: user.id,
+        amountMicros: 2_500_000,
+        kind: 'grant',
+        ref: `grant:${user.id}`,
+      });
+      const bal = await json(await call('/api/v1/balance', { session }));
+      expect(bal.balance_usd).toBe(2.5);
+      expect(bal.ledger.length).toBe(1);
+    });
+
+    test('a rental still live after the switch is billed, ended at zero, and stoppable', async () => {
+      const v = fakeVast();
+      rentals.setVast(v);
+      rentals.resetHouseCache();
+      const { session, user } = await signUp();
+      await billing.post({
+        userId: user.id,
+        amountMicros: 1_000_000,
+        kind: 'grant',
+        ref: `grant:${user.id}`,
+      });
+      // Made while renting was on...
+      rentals.rentalSwitch.enabled = true;
+      const { rental } = await json(
+        await call('/api/v1/rentals', {
+          session,
+          method: 'POST',
+          body: { offer_id: '222', gpu: 'RTX 3090', ssh_key: KEY },
+        }),
+      );
+      const second = await json(
+        await call('/api/v1/rentals', {
+          session,
+          method: 'POST',
+          body: { offer_id: '111', gpu: 'RTX 4090', ssh_key: KEY },
+        }),
+      );
+      rentals.rentalSwitch.enabled = false;
+      // ...and still billed, stoppable and ended after it.
+      await rentals.tick(new Date());
+      const stopped = await json(
+        await call(`/api/v1/rentals/${second.rental.id}`, { session, method: 'DELETE' }),
+      );
+      expect(stopped.rental.status).toBe('ended');
+      const row = await billing.getRental(rental.id);
+      await rentals.tick(new Date(new Date(row.billed_until).getTime() + 10 * 3_600_000));
+      const ended = await billing.getRental(rental.id);
+      expect(ended.status).toBe('ended');
+      expect(ended.end_reason).toBe('balance ran out');
+      expect(v.destroyed).toContain(ended.instance_id);
+      const listed = await json(await call('/api/v1/rentals', { session }));
+      expect(listed.rentals.length).toBe(2);
+    });
+
+    test('/gpus hands off: Rent buttons open c0mpute, no top-up forms', async () => {
+      rentals.setVast(fakeVast());
+      const anon = await (await app.request('/gpus', { headers: { accept: 'text/html' } })).text();
+      expect(anon).toContain('GPU renting is on c0mpute.com');
+      expect(anon).toContain('https://c0mpute.com/rent/gpu?offer=vast%3A111');
+      expect(anon).not.toContain('Automatic top-up');
+      expect(anon).not.toContain('action="/gpus/rent"');
+      const fresh = await signUp();
+      const empty = await (
+        await app.request('/gpus', { headers: { accept: 'text/html', cookie: fresh.session } })
+      ).text();
+      expect(empty).not.toContain('Your r4ck balance');
+      await billing.post({
+        userId: fresh.user.id,
+        amountMicros: 1_250_000,
+        kind: 'grant',
+        ref: `grant:${fresh.user.id}`,
+      });
+      const mine = await (
+        await app.request('/gpus', { headers: { accept: 'text/html', cookie: fresh.session } })
+      ).text();
+      expect(mine).toContain('Your r4ck balance: $1.25');
+      expect(mine).toContain('Your rentals');
+      expect(mine).not.toContain('Add funds with CoinPay');
+    });
+
+    test('search rows link Vast.ai and Thunder Compute GPUs to c0mpute', () => {
+      expect(
+        handoff.rentUrlForServer({
+          provider: 'thunder-compute',
+          external_id: 'thunder-compute:plan:h100_x1',
+        }),
+      ).toBe('https://c0mpute.com/rent/gpu?offer=thunder%3Ah100_x1');
+      expect(
+        handoff.rentUrlForServer({
+          provider: 'vast-ai',
+          external_id: 'vast-ai:plan:rtx-5080-x4-jp',
+        }),
+      ).toBe('https://c0mpute.com/rent/gpu');
+      expect(
+        handoff.rentUrlForServer({ provider: 'hetzner', external_id: 'hetzner:plan:cx22' }),
+      ).toBeNull();
+      expect(handoff.rentUrl('not an id')).toBe('https://c0mpute.com/rent/gpu');
+    });
+
+    test('`r4ck rent` prints the c0mpute link, curl and MCP call, and exits 0', async () => {
+      const { run } = await import('../apps/cli/src/index.js');
+      let out = '';
+      const stdout = {
+        write: (s) => {
+          out += s;
+        },
+      };
+      const noServer = () => {
+        throw new Error('rent must not call the server');
+      };
+      const code = await run(['rent', '123456', '--api', 'http://r4ck.test'], {
+        stdout,
+        stderr: stdout,
+        fetchImpl: noServer,
+      });
+      expect(code ?? 0).toBe(0);
+      expect(out).toContain('https://c0mpute.com/rent/gpu?offer=vast%3A123456');
+      expect(out).toContain('curl -s https://c0mpute.com/api/v1/gpus/rentals');
+      expect(out).toContain('rent_gpu');
+      out = '';
+      await run(['rent', '--json', '--api', 'http://r4ck.test'], {
+        stdout,
+        stderr: stdout,
+        fetchImpl: noServer,
+      });
+      const j = JSON.parse(out);
+      expect(j.rent_at).toBe('https://c0mpute.com/rent/gpu');
+      expect(j.mcp.tool).toBe('rent_gpu');
+      out = '';
+      await run(['topup', '10', '--api', 'http://r4ck.test'], {
+        stdout,
+        stderr: stdout,
+        fetchImpl: noServer,
+      });
+      expect(out).toContain('c0mpute.com');
+    });
   });
 
   afterAll(async () => {
