@@ -76,12 +76,16 @@ export function registerApi(app) {
         '/api/v1/invites',
         '/api/v1/webhooks',
         '/api/v1/balance',
-        '/api/v1/balance/checkout',
-        '/api/v1/balance/topup?usd=',
         '/api/v1/gpus/offers',
         '/api/v1/rentals',
         '/api/v1/device/code',
       ],
+      // r4ck finds GPUs; c0mpute.com rents them.
+      rent_gpu: {
+        page: 'https://c0mpute.com/rent/gpu',
+        api: 'https://c0mpute.com/api/v1/gpus/rentals',
+        mcp: { server: 'https://c0mpute.com/api/mcp', tool: 'rent_gpu' },
+      },
       kinds: KINDS,
       sorts: SORTS,
       stats: await svc.stats(),

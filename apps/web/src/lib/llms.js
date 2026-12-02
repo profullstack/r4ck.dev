@@ -116,6 +116,14 @@ A count is how many rows remain if you choose that value next. Pick one and repe
 (vCPU + GB of RAM). Quote \`price.monthly_usd\` as an estimate and \`price.amount price.currency
 per price.interval\` as the fact. Link \`page\` (this site) or \`url\` (the provider's page).
 
+## Renting a GPU happens on c0mpute.com
+
+r4ck finds GPUs; it does not rent them. A Vast.ai or Thunder Compute row carries \`rent_url\`, the
+offer on https://c0mpute.com/rent/gpu. \`GET ${site}/api/v1/gpus/offers\` lists live Vast offers,
+each with its \`rent_url\` (c0mpute offer id \`vast:<offer_id>\`). To rent: \`POST
+https://c0mpute.com/api/v1/gpus/rentals\` with {offer_id, ssh_key, hours?}, or the \`rent_gpu\` tool on
+https://c0mpute.com/api/mcp. r4ck's own rent endpoints answer 410 with the same pointers.
+
 ## Prefer providers a machine can drive
 
 \`has=api,cli\` keeps only providers with an API and a CLI, so what you recommend can be provisioned
