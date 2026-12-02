@@ -20,7 +20,7 @@
     },
     "apps/cli": {
       "name": "@profullstack/r4ck",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "bin": {
         "r4ck": "./bin/r4ck.js",
       },

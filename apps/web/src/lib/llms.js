@@ -44,12 +44,13 @@ Cheapest priced plan: ${money(s.cheapest_usd)} a month. Last sync: ${s.synced_at
 - \`GET ${site}/api/v1/search\` — the search. Parameters: ${ALL_PARAMS.join(', ')}.
   \`q\` is free text and is parsed: "2 vcpu 4gb under $10 in germany" becomes min_vcpu=2, min_ram=4,
   max_price=10, country=DE. Lists are comma separated. Sizes are GB, prices USD a month.
-  Answers {query, understood, total, limit, offset, facets, servers[], agent{curl, cli, mcp}}.
+  \`per_provider=N\` (1-50) keeps at most N rows per provider before paging, so one provider cannot fill a page.
+  Answers {query, understood, total, matched, per_provider, limit, offset, facets, servers[], agent{curl, cli, mcp}, next}.
 - \`GET ${site}/api/v1/search.csv\` — the same rows as CSV (key or pass).
 - \`GET ${site}/api/v1/parse?q=…\` — what a sentence becomes, without running it.
 - \`GET ${site}/api/v1/servers/:id\` — one offer with provider, price history and similar rows.
 - \`GET ${site}/api/v1/compare?ids=1,2,3\` — up to 20 rows side by side.
-- \`GET ${site}/api/v1/cheapest?min_vcpu=2&min_ram=4\` — the cheapest rows meeting a spec.
+- \`GET ${site}/api/v1/cheapest?min_vcpu=2&min_ram=4\` — the cheapest rows meeting a spec, at most 2 per provider unless per_provider says otherwise (0 = every row).
 - \`GET ${site}/api/v1/facets\` — every facet value with its count, optionally under a filter.
 - \`GET ${site}/api/v1/providers\` — providers; q, has (api,cli,terraform,mcp), country, category, runtime.
 - \`GET ${site}/api/v1/providers/:slug\` — one provider with every offer it sells here.

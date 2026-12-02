@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
  * reply verbatim, otherwise a table a person can read. `r4ck mcp` bridges
  * stdio to the site's MCP endpoint so any client gets every tool.
  */
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 const DEFAULT_API = process.env.R4CK_API ?? 'https://r4ck.dev';
 const CONFIG_DIR = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'r4ck');
 const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
@@ -18,13 +18,14 @@ export const COMMANDS = [
   {
     name: 'search',
     usage:
-      'search [sentence] [--kind vps,gpu] [--min-vcpu N] [--min-ram GB] [--max-price USD] [--country DE,NL] [--has api,cli] [--sort price|value|ram] [--limit N] [--facets]',
+      'search [sentence] [--kind vps,gpu] [--min-vcpu N] [--min-ram GB] [--max-price USD] [--country DE,NL] [--has api,cli] [--sort price|value|ram] [--per-provider N] [--limit N] [--page N|--offset N] [--facets]',
     help: 'Search every offer. A sentence is parsed; flags win over it.',
   },
   {
     name: 'cheapest',
-    usage: 'cheapest [sentence] [--min-vcpu N] [--min-ram GB] [--kind K] [--country C]',
-    help: 'The cheapest rows meeting a spec.',
+    usage:
+      'cheapest [sentence] [--min-vcpu N] [--min-ram GB] [--kind K] [--country C] [--per-provider N|--all] [--limit N] [--page N|--offset N]',
+    help: 'The cheapest rows meeting a spec, across providers (2 per provider unless --per-provider N or --all).',
   },
   {
     name: 'get',
@@ -167,7 +168,7 @@ export function queryFrom(flags, sentence) {
   if (sentence) p.set('q', sentence);
   for (const [k, v] of Object.entries(flags)) {
     if (
-      ['json', 'api', 'key', 'help', 'version', 'facets', 'urls'].includes(k) ||
+      ['json', 'api', 'key', 'help', 'version', 'facets', 'urls', 'all', 'page'].includes(k) ||
       v === undefined ||
       v === false
     )
@@ -187,6 +188,55 @@ export function queryFrom(flags, sentence) {
       );
   }
   return p;
+}
+
+/** Rows per page the API answers with when no --limit is given. */
+export const DEFAULT_LIMIT = { search: 25, cheapest: 10 };
+
+/**
+ * Paging and capping flags made concrete: --page N becomes an offset of
+ * (N - 1) * limit, --all becomes per_provider=0 (no cap). Returns new flags.
+ */
+export function pagingFlags(cmd, flags) {
+  const out = { ...flags };
+  if (out.all === true) {
+    out.perProvider = '0';
+    delete out.all;
+  }
+  if (out.page !== undefined && out.page !== true) {
+    const page = Math.max(1, Math.trunc(Number(out.page)) || 1);
+    const limit = Number(out.limit) || DEFAULT_LIMIT[cmd] || 25;
+    out.offset = String((page - 1) * limit);
+  }
+  delete out.page;
+  return out;
+}
+
+const shellQuote = (s) =>
+  /^[\w@%+=:,./-]+$/.test(s) ? s : `"${String(s).replace(/(["\\$`])/g, '\\$1')}"`;
+const kebab = (k) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+/**
+ * The exact command for the page after this one, or null on the last page.
+ * --page when the offset sits on a page boundary, --offset otherwise.
+ */
+export function nextCommand(cmd, sentence, flags, r) {
+  const shown = r.servers?.length ?? 0;
+  const offset = Number(r.offset) || 0;
+  const limit = Number(r.limit) || DEFAULT_LIMIT[cmd] || 25;
+  if (!shown || offset + shown >= r.total) return null;
+  const parts = ['r4ck', cmd];
+  if (sentence) parts.push(shellQuote(sentence));
+  for (const [k, v] of Object.entries(flags)) {
+    if (['json', 'page', 'offset', 'help', 'version'].includes(k) || v === undefined) continue;
+    if (v === false) parts.push(`--no-${kebab(k)}`);
+    else if (v === true) parts.push(`--${kebab(k)}`);
+    else parts.push(`--${kebab(k)}`, shellQuote(String(v)));
+  }
+  const nextOffset = offset + limit;
+  if (nextOffset % limit === 0) parts.push('--page', String(nextOffset / limit + 1));
+  else parts.push('--offset', String(nextOffset));
+  return parts.join(' ');
 }
 
 /* -------------------------------------------------------------- client -- */
@@ -428,12 +478,16 @@ export async function payTopup({ client, usd, flags = {}, fetchImpl = fetch, lib
   return r;
 }
 
-function printSearch(r, { facets = false } = {}) {
+export function printSearch(r, { facets = false, next = null } = {}) {
   const out = [];
   if (r.understood?.length) out.push(`understood: ${r.understood.join(', ')}`);
   if (r.chips?.length) out.push(`filters: ${r.chips.map((c) => c.label).join(' · ')}`);
+  if (r.per_provider)
+    out.push(
+      `at most ${r.per_provider} per provider: ${r.total.toLocaleString()} of ${Number(r.matched ?? r.total).toLocaleString()} matching offers (--all for every row)`,
+    );
   out.push(
-    `${r.total.toLocaleString()} offers${r.total > r.servers.length ? `, showing ${r.offset + 1}-${r.offset + r.servers.length}` : ''}\n`,
+    `${r.total.toLocaleString()} offers${r.total > r.servers.length ? `, showing ${r.servers.length ? `${r.offset + 1}-${r.offset + r.servers.length}` : `none past ${r.offset}`}` : ''}\n`,
   );
   out.push(r.servers.length ? table(r.servers, SERVER_COLS) : '(nothing matched)');
   if (facets && r.facets) {
@@ -447,6 +501,7 @@ function printSearch(r, { facets = false } = {}) {
       );
   }
   if (r.agent?.url) out.push(`\napi: ${r.agent.url}`);
+  if (next) out.push(`next: ${next}`);
   return out.join('\n');
 }
 
@@ -490,9 +545,17 @@ export async function run(
   switch (cmd) {
     case 'search':
     case 'cheapest': {
-      const q = queryFrom(flags, rest.join(' ').trim() || undefined);
+      const sentence = rest.join(' ').trim() || undefined;
+      const q = queryFrom(pagingFlags(cmd, flags), sentence);
       const r = await client.get(`/api/v1/${cmd}?${q}`);
-      return flags.json ? json(r) : say(printSearch(r, { facets: Boolean(flags.facets) }));
+      return flags.json
+        ? json(r)
+        : say(
+            printSearch(r, {
+              facets: Boolean(flags.facets),
+              next: nextCommand(cmd, sentence, flags, r),
+            }),
+          );
     }
     case 'parse': {
       const r = await client.get(`/api/v1/parse?q=${encodeURIComponent(rest.join(' '))}`);
