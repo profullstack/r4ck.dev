@@ -46,6 +46,13 @@ export async function runSearch(raw, { access, withFacets = true } = {}) {
     understood,
     chips: describeFilters(query, { countryName }),
     total: result.total,
+    matched: result.matched,
+    per_provider: result.per_provider,
+    ...(result.per_provider
+      ? {
+          note: `At most ${result.per_provider} rows per provider: ${result.total.toLocaleString('en-US')} of ${result.matched.toLocaleString('en-US')} matching rows are listed. Send per_provider=0 for every row.`,
+        }
+      : {}),
     limit: result.limit,
     offset: result.offset,
     sort: result.sort,
@@ -108,12 +115,28 @@ export async function compare(ids) {
   };
 }
 
+/** Rows per provider `cheapest` keeps unless told otherwise, so one provider cannot fill the list. */
+export const CHEAPEST_PER_PROVIDER = 2;
+
 export async function cheapest(raw, { access } = {}) {
-  const r = await runSearch(
-    { ...raw, sort: 'price', order: 'asc', limit: raw.limit ?? 10 },
+  const explicit = raw.per_provider ?? raw.perProvider;
+  const named = explicit !== undefined && explicit !== null && explicit !== '';
+  const { filters } = resolveFilters(raw);
+  const perProvider = named
+    ? explicit
+    : filters.provider?.length
+      ? undefined
+      : CHEAPEST_PER_PROVIDER;
+  return runSearch(
+    {
+      ...raw,
+      sort: 'price',
+      order: 'asc',
+      limit: raw.limit ?? 10,
+      ...(perProvider === undefined ? {} : { per_provider: perProvider }),
+    },
     { access, withFacets: false },
   );
-  return r;
 }
 
 export async function facetsOnly(raw) {

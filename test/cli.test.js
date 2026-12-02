@@ -197,3 +197,90 @@ describe('cli webhooks', () => {
     expect(calls.at(-1).path).toBe('/api/v1/webhooks/wh_1/test');
   });
 });
+
+describe('cli paging and per_provider', () => {
+  const row = (id) => ({
+    id,
+    name: `gpu-${id}`,
+    kind: 'gpu',
+    provider: { name: id % 2 ? 'A' : 'B' },
+    compute: { vcpu: 8, ram_gb: 32, gpu: { model: 'H100' } },
+    storage: { disk_gb: 500 },
+    location: { countries: [{ code: 'US' }] },
+    price: { monthly_usd: 100 + id, amount: 100 + id, currency: 'USD', interval: 'month' },
+  });
+  const seen = [];
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    seen.push(u);
+    const limit = Number(u.searchParams.get('limit') ?? (u.pathname.endsWith('search') ? 25 : 10));
+    const offset = Number(u.searchParams.get('offset') ?? 0);
+    const pp = u.searchParams.get('per_provider');
+    const total = pp === '0' ? 40 : 24;
+    const n = Math.max(0, Math.min(limit, total - offset));
+    return new Response(
+      JSON.stringify({
+        total,
+        matched: 40,
+        per_provider: pp === '0' ? null : 2,
+        offset,
+        limit,
+        servers: Array.from({ length: n }, (_, i) => row(offset + i + 1)),
+        agent: { url: `http://x/api/v1/search?q=gpus&offset=${offset}&per_provider=${pp ?? 2}` },
+      }),
+    );
+  };
+  const go = async (argv) => {
+    let text = '';
+    const stream = {
+      write: (s) => {
+        text += s;
+        return true;
+      },
+    };
+    await run([...argv, '--api', 'http://x'], { stdout: stream, stderr: stream, fetchImpl });
+    return { text, url: seen.at(-1) };
+  };
+
+  test('--page N becomes offset (N-1)*limit and next names page N+1', async () => {
+    const { text, url } = await go(['cheapest', 'gpus', '--page', '2']);
+    expect(url.pathname).toBe('/api/v1/cheapest');
+    expect(url.searchParams.get('offset')).toBe('10');
+    expect(url.searchParams.has('page')).toBe(false);
+    expect(text).toContain('showing 11-20');
+    expect(text).toContain('at most 2 per provider: 24 of 40');
+    expect(text).toContain('api: http://x/api/v1/search?q=gpus&offset=10&per_provider=2');
+    expect(text).toContain('next: r4ck cheapest gpus --api http://x --page 3');
+  });
+
+  test('no next line on the last page', async () => {
+    const { text } = await go(['cheapest', 'gpus', '--page', '3']);
+    expect(text).toContain('showing 21-24');
+    expect(text).not.toContain('next:');
+  });
+
+  test('--all sends per_provider=0 and pages the whole list', async () => {
+    const { text, url } = await go(['cheapest', 'gpus', '--all', '--page', '3']);
+    expect(url.searchParams.get('per_provider')).toBe('0');
+    expect(url.searchParams.has('all')).toBe(false);
+    expect(text).toContain('showing 21-30');
+    expect(text).toContain('next: r4ck cheapest gpus --all --api http://x --page 4');
+  });
+
+  test('--per-provider, --limit and --offset pass through; search pages by 25', async () => {
+    const a = await go(['search', 'gpus', '--per-provider', '3', '--limit', '5', '--offset', '7']);
+    expect(a.url.searchParams.get('per_provider')).toBe('3');
+    expect(a.url.searchParams.get('limit')).toBe('5');
+    expect(a.url.searchParams.get('offset')).toBe('7');
+    expect(a.text).toContain('--offset 12');
+    const b = await go(['search', 'two words', '--page', '2']);
+    expect(b.url.searchParams.get('offset')).toBe('25');
+    expect(b.url.searchParams.get('q')).toBe('two words');
+    expect(b.text).not.toContain('next:');
+  });
+
+  test('a sentence with spaces is quoted in the next command', async () => {
+    const { text } = await go(['cheapest', 'cheap', 'gpus']);
+    expect(text).toContain('next: r4ck cheapest "cheap gpus" --api http://x --page 2');
+  });
+});
