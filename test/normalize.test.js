@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { DEFAULT_RATES, monthlyUsd } from '@r4ck/core/fx';
-import { itemToDeal, itemToProvider, itemToServer, providerFromServer } from '@r4ck/core/normalize';
+import {
+  isCpuModel,
+  itemToDeal,
+  itemToProvider,
+  itemToServer,
+  providerFromServer,
+} from '@r4ck/core/normalize';
 
 const plan = {
   id: 9931301,
@@ -99,6 +105,35 @@ describe('itemToServer', () => {
     expect(s.vcpu).toBeNull();
     expect(s.ram_mb).toBe(2048);
   });
+  test('a CPU read into the GPU field is dropped, a graphics card is kept', () => {
+    const plan = (model) =>
+      itemToServer({
+        id: 9,
+        kind: 'plan',
+        tags: ['plan', 'gpu', 'kind:dedicated'],
+        summary: `16 vCPU, 32 GB RAM, GPU: ${model}, 79 USD/month`,
+        data: {
+          provider: 'dedirock.com',
+          offer: {
+            kind: 'dedicated',
+            compute: { vcpu: 16, ram_mb: 32768, gpu: { model, count: 1, vram_mb: null } },
+            price: { amount: 79, currency: 'USD', interval: 'month' },
+          },
+        },
+      });
+    const cpu = plan('AMD Ryzen 9 5950X 16 Cores / 32 Threads 32');
+    expect(cpu).toMatchObject({ gpu_model: null, gpu_count: null, gpu_vram_mb: null });
+    expect(cpu.tags).toEqual(['plan', 'kind:dedicated']);
+    expect(cpu.summary).toBe('16 vCPU, 32 GB RAM, 79 USD/month');
+    for (const m of ['Intel Xeon E5-2699 v4', 'Intel Core i7-7700', 'AMD EPYC 7282 processor'])
+      expect(isCpuModel(m)).toBe(true);
+    const card = plan('NVIDIA RTX 4090 GPU 64 GB DDR4 ECC RAM');
+    expect(card.gpu_model).toBe('NVIDIA RTX 4090 GPU 64 GB DDR4 ECC RAM');
+    expect(card.tags).toContain('gpu');
+    for (const m of ['NVIDIA H100', 'AMD Radeon 780M', 'AMD AMD_MI355X', 'A100 SXM4', 'GPU', 'L4'])
+      expect(isCpuModel(m)).toBe(false);
+  });
+
   test('gpu offers', () => {
     const s = itemToServer({
       ...plan,
