@@ -267,6 +267,31 @@ if (!url) {
         await sql`delete from servers where provider = 'duphost'`;
       }
     });
+    test('a GPU search by price lists rows that name their GPU before spec-less ones', async () => {
+      // An order-form line in a "gpu" group with no model or specs, cheaper than the H100.
+      const bare = structuredClone(SEED[3]);
+      bare.id = 97101;
+      bare.data.provider = 'gpuless.example';
+      bare.data.providerName = 'GpuLess';
+      bare.data.offer.kind = 'gpu';
+      bare.data.offer.name = 'Graphics card VDS';
+      await syncOnce({
+        log: () => {},
+        items: (async function* () {
+          yield [bare];
+        })(),
+      });
+      try {
+        const body = await (
+          await req('/api/v1/search?gpu=1&provider=testhost&provider=gpuless.example&sort=price')
+        ).json();
+        expect(body.total).toBe(2);
+        expect(body.servers[0].compute.gpu.model).toBe('H100');
+        expect(body.servers[1].compute.gpu).toBeNull();
+      } finally {
+        await sql`delete from servers where provider = 'gpuless.example'`;
+      }
+    });
     test('detail, compare, providers, deals, parse, facets, stats', async () => {
       const list = await (await req('/api/v1/search?provider=testhost&sort=price')).json();
       const id = list.servers[0].id;

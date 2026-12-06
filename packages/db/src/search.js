@@ -109,6 +109,9 @@ export const SELECT_ROW = sql`
  */
 const orderBy = (n, desc, rank) => sql`
   case when ${n.sort === 'relevance'} then ${rank} end desc,
+  -- A GPU search ranked by price lists rows that name their GPU first: an order-form
+  -- line in a "gpu" group with no model or specs is not comparable at any price.
+  case when ${n.gpu === true && n.sort === 'price'} then s.gpu_model is null end asc,
   case when ${n.sort === 'price' && !desc} then s.monthly_usd end asc nulls last,
   case when ${n.sort === 'price' && desc} then s.monthly_usd end desc nulls last,
   case when ${n.sort === 'value'} then (case when s.monthly_usd > 0 and (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) > 0 then s.monthly_usd / (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) end) end asc nulls last,
