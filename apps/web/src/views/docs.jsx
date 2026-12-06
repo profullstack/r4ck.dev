@@ -165,7 +165,10 @@ export function ApiDocs({ user }) {
               ['GET /api/v1', 'Index: limits, your plan, stats, kinds, sorts.'],
               ['GET /api/v1/search.csv', 'Same rows as CSV. Key or pass.'],
               ['GET /api/v1/parse?q=', 'How a sentence is read, without running it.'],
-              ['GET /api/v1/cheapest', 'Search sorted by price, ten rows.'],
+              [
+                'GET /api/v1/cheapest',
+                'Search sorted by price, ten rows, at most 2 per provider (per_provider=N, 0 for no cap).',
+              ],
               ['GET /api/v1/facets', 'Every facet value with a count, under optional filters.'],
               [
                 'GET /api/v1/servers/:id',

@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
  * reply verbatim, otherwise a table a person can read. `r4ck mcp` bridges
  * stdio to the site's MCP endpoint so any client gets every tool.
  */
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.1';
 const DEFAULT_API = process.env.R4CK_API ?? 'https://r4ck.dev';
 const CONFIG_DIR = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'r4ck');
 const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
@@ -18,13 +18,14 @@ export const COMMANDS = [
   {
     name: 'search',
     usage:
-      'search [sentence] [--kind vps,gpu] [--min-vcpu N] [--min-ram GB] [--max-price USD] [--country DE,NL] [--has api,cli] [--sort price|value|ram] [--limit N] [--facets]',
+      'search [sentence] [--kind vps,gpu] [--min-vcpu N] [--min-ram GB] [--max-price USD] [--country DE,NL] [--has api,cli] [--sort price|value|ram] [--per-provider N] [--limit N] [--page N|--offset N] [--facets]',
     help: 'Search every offer. A sentence is parsed; flags win over it.',
   },
   {
     name: 'cheapest',
-    usage: 'cheapest [sentence] [--min-vcpu N] [--min-ram GB] [--kind K] [--country C]',
-    help: 'The cheapest rows meeting a spec.',
+    usage:
+      'cheapest [sentence] [--min-vcpu N] [--min-ram GB] [--kind K] [--country C] [--per-provider N|--all] [--limit N] [--page N|--offset N]',
+    help: 'The cheapest rows meeting a spec, across providers (2 per provider unless --per-provider N or --all).',
   },
   {
     name: 'get',
@@ -78,29 +79,29 @@ export const COMMANDS = [
   {
     name: 'gpus',
     usage: 'gpus [--gpu "RTX 4090"] [--num-gpus N] [--max-usd-per-hour USD] [--min-gpu-ram-gb GB]',
-    help: 'Live GPU offers you can rent now, priced per hour.',
+    help: 'Live GPU offers, priced per hour (rent them on c0mpute.com).',
   },
   {
     name: 'rent',
-    usage: 'rent <offer_id> --ssh-key-file ~/.ssh/id_ed25519.pub [--image pytorch] [--hours N]',
-    help: 'Rent a GPU, billed by the minute from your balance.',
+    usage: 'rent [offer_id]',
+    help: 'Where to rent a GPU: renting moved to c0mpute.com (prints the link, curl and MCP call).',
   },
   {
     name: 'rentals',
     usage: 'rentals [--live]',
-    help: 'Your rentals, how to ssh in, what they cost.',
+    help: 'Your past r4ck rentals (new ones are on c0mpute.com).',
   },
   { name: 'stop', usage: 'stop <rental_id>', help: 'Stop a rental now (the box is destroyed).' },
   { name: 'balance', usage: 'balance', help: 'Your prepaid balance, burn rate and recent ledger.' },
   {
     name: 'topup',
     usage: 'topup <usd> [--x402 [--key-file f]]',
-    help: 'Add funds: a CoinPay checkout link, or pay now over x402 from your own wallet.',
+    help: 'Closed: GPU renting moved to c0mpute.com (top up there).',
   },
   {
     name: 'autopay',
     usage: 'autopay [--once] [--interval 60] [--key-file f]',
-    help: 'Keep the balance topped up over x402 from your CoinPay agent wallet (X402_PRIVATE_KEY), per your /gpus settings.',
+    help: 'Closed: GPU renting moved to c0mpute.com, so there is no r4ck balance to keep topped up.',
   },
   {
     name: 'open',
@@ -167,7 +168,7 @@ export function queryFrom(flags, sentence) {
   if (sentence) p.set('q', sentence);
   for (const [k, v] of Object.entries(flags)) {
     if (
-      ['json', 'api', 'key', 'help', 'version', 'facets', 'urls'].includes(k) ||
+      ['json', 'api', 'key', 'help', 'version', 'facets', 'urls', 'all', 'page'].includes(k) ||
       v === undefined ||
       v === false
     )
@@ -187,6 +188,55 @@ export function queryFrom(flags, sentence) {
       );
   }
   return p;
+}
+
+/** Rows per page the API answers with when no --limit is given. */
+export const DEFAULT_LIMIT = { search: 25, cheapest: 10 };
+
+/**
+ * Paging and capping flags made concrete: --page N becomes an offset of
+ * (N - 1) * limit, --all becomes per_provider=0 (no cap). Returns new flags.
+ */
+export function pagingFlags(cmd, flags) {
+  const out = { ...flags };
+  if (out.all === true) {
+    out.perProvider = '0';
+    delete out.all;
+  }
+  if (out.page !== undefined && out.page !== true) {
+    const page = Math.max(1, Math.trunc(Number(out.page)) || 1);
+    const limit = Number(out.limit) || DEFAULT_LIMIT[cmd] || 25;
+    out.offset = String((page - 1) * limit);
+  }
+  delete out.page;
+  return out;
+}
+
+const shellQuote = (s) =>
+  /^[\w@%+=:,./-]+$/.test(s) ? s : `"${String(s).replace(/(["\\$`])/g, '\\$1')}"`;
+const kebab = (k) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+/**
+ * The exact command for the page after this one, or null on the last page.
+ * --page when the offset sits on a page boundary, --offset otherwise.
+ */
+export function nextCommand(cmd, sentence, flags, r) {
+  const shown = r.servers?.length ?? 0;
+  const offset = Number(r.offset) || 0;
+  const limit = Number(r.limit) || DEFAULT_LIMIT[cmd] || 25;
+  if (!shown || offset + shown >= r.total) return null;
+  const parts = ['r4ck', cmd];
+  if (sentence) parts.push(shellQuote(sentence));
+  for (const [k, v] of Object.entries(flags)) {
+    if (['json', 'page', 'offset', 'help', 'version'].includes(k) || v === undefined) continue;
+    if (v === false) parts.push(`--no-${kebab(k)}`);
+    else if (v === true) parts.push(`--${kebab(k)}`);
+    else parts.push(`--${kebab(k)}`, shellQuote(String(v)));
+  }
+  const nextOffset = offset + limit;
+  if (nextOffset % limit === 0) parts.push('--page', String(nextOffset / limit + 1));
+  else parts.push('--offset', String(nextOffset));
+  return parts.join(' ');
 }
 
 /* -------------------------------------------------------------- client -- */
@@ -315,6 +365,52 @@ const RENTAL_COLS = [
 const burnLine = (r) =>
   `balance $${r.balance_usd.toFixed(2)}${r.burn_usd_per_hour ? ` · burning $${r.burn_usd_per_hour.toFixed(3)}/h · ~${r.hours_left.toFixed(1)} h left` : ''}`;
 
+/* ------------------------------------------------------ c0mpute hand-off -- */
+const closedTopups = (client) =>
+  [
+    'r4ck top-ups are closed: GPU renting moved to c0mpute.com, so add funds there.',
+    `  ${C0MPUTE_RENT}`,
+    `Your r4ck balance and history stay readable: r4ck balance (${client.base}/gpus).`,
+  ].join('\n');
+
+export const C0MPUTE_RENT = 'https://c0mpute.com/rent/gpu';
+export const C0MPUTE_RENT_API = 'https://c0mpute.com/api/v1/gpus/rentals';
+
+/** A r4ck offer id is a Vast bundle id; c0mpute ids carry the provider ("vast:123", "thunder:h100_x1"). */
+export function c0mputeOffer(id) {
+  const s = String(id ?? '').trim();
+  if (!s) return null;
+  return s.includes(':') ? s : `vast:${s}`;
+}
+
+/** What `r4ck rent` prints: renting is on c0mpute.com. */
+export function rentHandoff(id) {
+  const offer = c0mputeOffer(id);
+  const page = offer ? `${C0MPUTE_RENT}?offer=${encodeURIComponent(offer)}` : C0MPUTE_RENT;
+  const body = JSON.stringify({
+    offer_id: offer ?? 'vast:<offer id>',
+    ssh_key: 'ssh-ed25519 AAAA...',
+    hours: 4,
+  });
+  return {
+    rent_at: page,
+    api: C0MPUTE_RENT_API,
+    curl: `curl -s ${C0MPUTE_RENT_API} -H 'authorization: Bearer <c0mpute key>' -H 'content-type: application/json' -d '${body}'`,
+    mcp: { server: 'https://c0mpute.com/api/mcp', tool: 'rent_gpu', arguments: JSON.parse(body) },
+    text: [
+      'GPU renting moved to c0mpute.com (Vast.ai and Thunder Compute, by the hour).',
+      '',
+      `  open   ${page}`,
+      `  curl   curl -s ${C0MPUTE_RENT_API} \\`,
+      `           -H 'authorization: Bearer <c0mpute key>' -H 'content-type: application/json' \\`,
+      `           -d '${body}'`,
+      `  mcp    rent_gpu on https://c0mpute.com/api/mcp  ${body}`,
+      '',
+      'r4ck still finds the offer: `r4ck gpus` lists live Vast offers with their ids.',
+    ].join('\n'),
+  };
+}
+
 /**
  * RFC 8628 device login: show a code, the person approves it at r4ck.dev/device
  * (signed in with CoinPay, an email link or a passkey), and an r4k_ key comes back.
@@ -382,12 +478,16 @@ export async function payTopup({ client, usd, flags = {}, fetchImpl = fetch, lib
   return r;
 }
 
-function printSearch(r, { facets = false } = {}) {
+export function printSearch(r, { facets = false, next = null } = {}) {
   const out = [];
   if (r.understood?.length) out.push(`understood: ${r.understood.join(', ')}`);
   if (r.chips?.length) out.push(`filters: ${r.chips.map((c) => c.label).join(' · ')}`);
+  if (r.per_provider)
+    out.push(
+      `at most ${r.per_provider} per provider: ${r.total.toLocaleString()} of ${Number(r.matched ?? r.total).toLocaleString()} matching offers (--all for every row)`,
+    );
   out.push(
-    `${r.total.toLocaleString()} offers${r.total > r.servers.length ? `, showing ${r.offset + 1}-${r.offset + r.servers.length}` : ''}\n`,
+    `${r.total.toLocaleString()} offers${r.total > r.servers.length ? `, showing ${r.servers.length ? `${r.offset + 1}-${r.offset + r.servers.length}` : `none past ${r.offset}`}` : ''}\n`,
   );
   out.push(r.servers.length ? table(r.servers, SERVER_COLS) : '(nothing matched)');
   if (facets && r.facets) {
@@ -401,6 +501,7 @@ function printSearch(r, { facets = false } = {}) {
       );
   }
   if (r.agent?.url) out.push(`\napi: ${r.agent.url}`);
+  if (next) out.push(`next: ${next}`);
   return out.join('\n');
 }
 
@@ -444,9 +545,17 @@ export async function run(
   switch (cmd) {
     case 'search':
     case 'cheapest': {
-      const q = queryFrom(flags, rest.join(' ').trim() || undefined);
+      const sentence = rest.join(' ').trim() || undefined;
+      const q = queryFrom(pagingFlags(cmd, flags), sentence);
       const r = await client.get(`/api/v1/${cmd}?${q}`);
-      return flags.json ? json(r) : say(printSearch(r, { facets: Boolean(flags.facets) }));
+      return flags.json
+        ? json(r)
+        : say(
+            printSearch(r, {
+              facets: Boolean(flags.facets),
+              next: nextCommand(cmd, sentence, flags, r),
+            }),
+          );
     }
     case 'parse': {
       const r = await client.get(`/api/v1/parse?q=${encodeURIComponent(rest.join(' '))}`);
@@ -711,28 +820,21 @@ export async function run(
     }
     case 'gpus': {
       const r = await client.get(`/api/v1/gpus/offers?${queryFrom(flags)}`);
-      return flags.json
-        ? json(r)
-        : say(r.offers.length ? table(r.offers, OFFER_COLS) : '(no offer matches right now)');
+      if (flags.json) return json(r);
+      return say(
+        r.offers.length
+          ? `${table(r.offers, OFFER_COLS)}\n\nRent one on c0mpute.com: r4ck rent <offer>, or ${C0MPUTE_RENT}?offer=vast:<offer>`
+          : '(no offer matches right now)',
+      );
     }
     case 'rent': {
-      const file = String(flags.sshKeyFile ?? join(homedir(), '.ssh', 'id_ed25519.pub'));
-      const sshKey = String(flags.sshKey ?? (await readFile(file, 'utf8').catch(() => ''))).trim();
-      if (!sshKey)
-        throw new Error('rent needs --ssh-key-file <your .pub> (or --ssh-key "ssh-ed25519 ...")');
-      const r = await client.post('/api/v1/rentals', {
-        offer_id: rest[0] ?? flags.offer,
-        ssh_key: sshKey,
-        image: flags.image,
-        hours: flags.hours,
-        gpu: flags.gpu,
-        max_usd_per_hour: flags.maxUsdPerHour,
-      });
-      return flags.json
-        ? json(r)
-        : say(
-            `Renting ${r.rental.gpu_name} at $${r.rental.price_usd_per_hour.toFixed(3)}/h: ${r.rental.id}\nIt boots in a few minutes; \`r4ck rentals\` shows how to ssh in.`,
-          );
+      // Renting moved to c0mpute.com: say where and how, and succeed.
+      const h = rentHandoff(rest[0] ?? flags.offer);
+      if (flags.json) {
+        const { text, ...out } = h;
+        return json(out);
+      }
+      return say(h.text);
     }
     case 'rentals': {
       const r = await client.get(`/api/v1/rentals${flags.live ? '?live=1' : ''}`);
@@ -765,46 +867,10 @@ export async function run(
         ].join('\n'),
       );
     }
-    case 'topup': {
-      const usd = Number(rest[0] ?? flags.usd);
-      if (!(usd >= 1)) throw new Error('topup <usd> (at least 1)');
-      if (!flags.x402) {
-        const r = await client.post('/api/v1/balance/checkout', { amount_usd: usd });
-        return flags.json
-          ? json(r)
-          : say(`Pay $${usd.toFixed(2)} with any CoinPay wallet (or PayPal):\n${r.url}`);
-      }
-      const r = await payTopup({ client, usd, flags, fetchImpl });
-      return flags.json
-        ? json(r)
-        : say(
-            `Paid $${usd.toFixed(2)} over x402 from ${r.payer}. Balance $${r.body.balance_usd.toFixed(2)}.`,
-          );
-    }
-    case 'autopay': {
-      const interval = Math.max(15, Number(flags.interval ?? 60)) * 1000;
-      for (;;) {
-        try {
-          const b = await client.get('/api/v1/balance');
-          if (b.balance_usd < b.autopay.low_balance_usd) {
-            const usd = b.autopay.topup_usd;
-            const r = await payTopup({ client, usd, flags, fetchImpl });
-            say(
-              `${new Date().toISOString()} balance $${b.balance_usd.toFixed(2)} < $${b.autopay.low_balance_usd}: paid $${usd.toFixed(2)} from ${r.payer}; balance $${r.body.balance_usd.toFixed(2)}`,
-            );
-          } else if (flags.once || flags.verbose) {
-            say(
-              `${new Date().toISOString()} balance $${b.balance_usd.toFixed(2)}: nothing to do (threshold $${b.autopay.low_balance_usd})`,
-            );
-          }
-        } catch (err) {
-          stderr.write(`${new Date().toISOString()} autopay: ${err.message}\n`);
-          if (flags.once) return 1;
-        }
-        if (flags.once) return;
-        await new Promise((r) => setTimeout(r, interval));
-      }
-    }
+    case 'topup':
+    case 'autopay':
+      // Renting moved to c0mpute.com; r4ck takes no new money. payTopup stays for old servers.
+      return say(closedTopups(client));
     case 'open': {
       if (/^\d+$/.test(rest[0] ?? '')) return say(`${client.base}/servers/${rest[0]}`);
       return say(`${client.base}/servers?${queryFrom(flags, rest.join(' ') || undefined)}`);

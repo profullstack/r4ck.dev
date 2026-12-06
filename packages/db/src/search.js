@@ -36,7 +36,15 @@ const norm = (f = {}) => ({
   new_hours: newHours(f.new),
   sort: SORTS.includes(f.sort) ? f.sort : f.q ? 'relevance' : 'price',
   order: f.order === 'desc' ? 'desc' : f.order === 'asc' ? 'asc' : null,
+  per_provider: perProvider(f.per_provider),
 });
+
+/** At most N rows per provider, 1 to 50; anything else (0, absent, junk) is no cap. */
+export function perProvider(v) {
+  const k = Math.trunc(Number(v));
+  if (!Number.isFinite(k) || k < 1) return null;
+  return Math.min(k, 50);
+}
 
 /** The WHERE every query shares, as boolean-guarded predicates. */
 const where = (n) => sql`
@@ -95,6 +103,36 @@ export const SELECT_ROW = sql`
   p.country as provider_country
 `;
 
+/**
+ * The ORDER BY every search shares. `rank` is the relevance expression: the
+ * real ts_rank inside the window function, the precomputed column outside.
+ */
+const orderBy = (n, desc, rank) => sql`
+  case when ${n.sort === 'relevance'} then ${rank} end desc,
+  -- A GPU search ranked by price lists rows that name their GPU first: an order-form
+  -- line in a "gpu" group with no model or specs is not comparable at any price.
+  case when ${n.gpu === true && n.sort === 'price'} then s.gpu_model is null end asc,
+  case when ${n.sort === 'price' && !desc} then s.monthly_usd end asc nulls last,
+  case when ${n.sort === 'price' && desc} then s.monthly_usd end desc nulls last,
+  case when ${n.sort === 'value'} then (case when s.monthly_usd > 0 and (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) > 0 then s.monthly_usd / (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) end) end asc nulls last,
+  case when ${n.sort === 'ram' && desc} then s.ram_mb end desc nulls last,
+  case when ${n.sort === 'ram' && !desc} then s.ram_mb end asc nulls last,
+  case when ${n.sort === 'vcpu' && desc} then s.vcpu end desc nulls last,
+  case when ${n.sort === 'vcpu' && !desc} then s.vcpu end asc nulls last,
+  case when ${n.sort === 'disk' && desc} then s.disk_gb end desc nulls last,
+  case when ${n.sort === 'disk' && !desc} then s.disk_gb end asc nulls last,
+  case when ${n.sort === 'updated'} then s.updated_at end desc nulls last,
+  case when ${n.sort === 'new'} then s.first_seen_at end desc nulls last,
+  case when ${n.sort === 'name'} then s.name end asc,
+  s.monthly_usd asc nulls last, s.id asc
+`;
+
+/**
+ * Rows for a filter set, sorted and paged. With `per_provider` N, each
+ * provider keeps only its first N rows in the requested order before the
+ * page is cut, so one provider with thousands of cheap rows cannot fill
+ * every page, and offset/limit still page through a stable list.
+ */
 export async function search(filters, { limit = 25, offset = 0 } = {}) {
   const n = norm(filters);
   const lim = Math.min(Math.max(1, Number(limit) || 25), 500);
@@ -102,47 +140,58 @@ export async function search(filters, { limit = 25, offset = 0 } = {}) {
   const desc =
     n.order === 'desc' ||
     (n.order === null && ['ram', 'vcpu', 'disk', 'updated', 'new'].includes(n.sort));
+  const tsRank = sql`ts_rank(s.search, websearch_to_tsquery('simple', ${n.q || 'x'}))`;
+  const cap = n.per_provider;
   const rows = await sql`
-    select ${SELECT_ROW}, count(*) over() as total,
-      case when ${n.q !== ''} then ts_rank(s.search, websearch_to_tsquery('simple', ${n.q || 'x'})) else 0 end as rank,
-      case when s.monthly_usd > 0 and (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) > 0
-        then s.monthly_usd / (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) end as usd_per_unit
-    ${FROM}
-    where ${where(n)}
-    order by
-      case when ${n.sort === 'relevance'} then ts_rank(s.search, websearch_to_tsquery('simple', ${n.q || 'x'})) end desc,
-      -- A GPU search ranked by price lists rows that name their GPU first: an order-form
-      -- line in a "gpu" group with no model or specs is not comparable at any price.
-      case when ${n.gpu === true && n.sort === 'price'} then s.gpu_model is null end asc,
-      case when ${n.sort === 'price' && !desc} then s.monthly_usd end asc nulls last,
-      case when ${n.sort === 'price' && desc} then s.monthly_usd end desc nulls last,
-      case when ${n.sort === 'value'} then (case when s.monthly_usd > 0 and (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) > 0 then s.monthly_usd / (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) end) end asc nulls last,
-      case when ${n.sort === 'ram' && desc} then s.ram_mb end desc nulls last,
-      case when ${n.sort === 'ram' && !desc} then s.ram_mb end asc nulls last,
-      case when ${n.sort === 'vcpu' && desc} then s.vcpu end desc nulls last,
-      case when ${n.sort === 'vcpu' && !desc} then s.vcpu end asc nulls last,
-      case when ${n.sort === 'disk' && desc} then s.disk_gb end desc nulls last,
-      case when ${n.sort === 'disk' && !desc} then s.disk_gb end asc nulls last,
-      case when ${n.sort === 'updated'} then s.updated_at end desc nulls last,
-      case when ${n.sort === 'new'} then s.first_seen_at end desc nulls last,
-      case when ${n.sort === 'name'} then s.name end asc,
-      s.monthly_usd asc nulls last, s.id asc
+    with base as (
+      select ${SELECT_ROW}, count(*) over() as matched,
+        case when ${n.q !== ''} then ${tsRank} else 0 end as rank,
+        case when s.monthly_usd > 0 and (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) > 0
+          then s.monthly_usd / (coalesce(s.vcpu, 0) + coalesce(s.ram_mb, 0) / 1024.0) end as usd_per_unit,
+        ${
+          cap === null
+            ? sql`1`
+            : sql`row_number() over (partition by s.provider order by ${orderBy(n, desc, tsRank)})`
+        } as provider_rank
+      ${FROM}
+      where ${where(n)}
+    )
+    select s.*, count(*) over() as total
+    from base s
+    where ${cap === null} or s.provider_rank <= ${cap ?? 0}
+    order by ${orderBy(n, desc, sql`s.rank`)}
     limit ${lim} offset ${off}
   `;
-  const total = rows.length ? Number(rows[0].total) : await count(n);
+  let total;
+  let matched;
+  if (rows.length) {
+    total = Number(rows[0].total);
+    matched = Number(rows[0].matched);
+  } else [total, matched] = await counts(n);
   return {
     total,
+    matched,
+    per_provider: cap,
     limit: lim,
     offset: off,
     sort: n.sort,
     order: n.order ?? (desc ? 'desc' : 'asc'),
-    servers: rows.map(({ total: _t, rank: _r, ...r }) => r),
+    servers: rows.map(({ total: _t, matched: _m, rank: _r, provider_rank: _p, ...r }) => r),
   };
 }
 
-async function count(n) {
-  const [row] = await sql`select count(*)::int as n ${FROM} where ${where(n)}`;
-  return row.n;
+/** [rows under the per-provider cap, rows matching at all] for an empty page. */
+async function counts(n) {
+  const cap = n.per_provider;
+  const [row] = await sql`
+    select count(*)::int as matched,
+      count(*) filter (where ${cap === null} or provider_rank <= ${cap ?? 0})::int as total
+    from (
+      select row_number() over (partition by s.provider order by s.monthly_usd asc nulls last, s.id asc) as provider_rank
+      ${FROM} where ${where(n)}
+    ) t
+  `;
+  return [row.total, row.matched];
 }
 
 const bucketCase = (col, buckets) => {
@@ -200,7 +249,6 @@ export async function facets(filters) {
 }
 
 /** Cheapest rows meeting a spec, with the value score spelled out. */
-export async function cheapest(filters, { limit = 10 } = {}) {
-  const r = await search({ ...filters, sort: 'price', order: 'asc' }, { limit });
-  return r;
+export async function cheapest(filters, { limit = 10, offset = 0 } = {}) {
+  return search({ ...filters, sort: 'price', order: 'asc' }, { limit, offset });
 }

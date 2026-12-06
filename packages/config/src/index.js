@@ -50,9 +50,14 @@ export const config = Object.freeze({
     apiKey: env.COINPAY_API_KEY ?? '',
     webhookSecret: env.COINPAY_WEBHOOK_SECRET ?? '',
   },
-  /** GPU rentals: bought on the house provider account, sold by the minute from the balance. */
+  /**
+   * GPU rentals: bought on the house provider account, sold by the minute from the balance.
+   * Renting moved to c0mpute.com: new rentals and top-ups are off unless
+   * RENTALS_ENABLED=1. The billing worker still runs while VAST_API_KEY is set,
+   * so a rental that is still live is billed and ended as before.
+   */
   rentals: {
-    enabled: bool(env.RENTALS_ENABLED, true),
+    enabled: bool(env.RENTALS_ENABLED, false),
     vastKey: env.VAST_API_KEY ?? '',
     // What the account pays over provider cost, e.g. 0.2 = 20%.
     margin: num(env.RENTAL_MARGIN, 0.2),

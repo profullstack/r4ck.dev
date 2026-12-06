@@ -129,6 +129,7 @@ export const NUMBER_PARAMS = [
   'max_price',
   'limit',
   'offset',
+  'per_provider',
 ];
 export const STRING_PARAMS = [
   'q',

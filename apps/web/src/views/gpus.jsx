@@ -1,10 +1,11 @@
 import { config } from '@r4ck/config';
+import { C0MPUTE_RENT } from '../lib/c0mpute.js';
 import { Layout } from './Layout.jsx';
 
 const usd = (n, d = 2) => (n === null || n === undefined ? '-' : `$${Number(n).toFixed(d)}`);
 const when = (iso) => (iso ? `${new Date(iso).toISOString().replace('T', ' ').slice(0, 16)}Z` : '');
 
-/** /gpus: rent a GPU paid by the minute from a prepaid balance. */
+/** /gpus: live GPU offers. Renting is handed off to c0mpute.com unless r4ck's own renting is switched on. */
 export function GpusPage({
   user,
   offers,
@@ -12,32 +13,61 @@ export function GpusPage({
   query,
   data,
   images,
+  renting = false,
   checkoutEnabled,
   x402Enabled,
   notice,
   error,
 }) {
   const q = query ?? {};
+  // Signed-in people with r4ck history (a balance, a rental, a ledger line) keep seeing it.
+  const hasHistory =
+    Boolean(data) && (data.balance_usd > 0 || data.rentals.length > 0 || data.ledger.length > 0);
   return (
     <Layout
       user={user}
       path="/gpus"
       title="Rent a GPU"
-      description="Rent a GPU by the minute, paid from a prepaid balance you top up with any CoinPay wallet, or automatically over x402."
+      description={
+        renting
+          ? 'Rent a GPU by the minute, paid from a prepaid balance you top up with any CoinPay wallet, or automatically over x402.'
+          : 'Live GPU offers from Vast.ai. Rent them by the hour on c0mpute.com, by page, API, CLI or MCP.'
+      }
       wide
     >
       <header class="page-head">
         <h1>Rent a GPU</h1>
-        <p class="muted">
-          Live offers, billed by the minute from your prepaid balance. A rental keeps running while
-          the balance pays for it and is destroyed at zero (disk included). Top up with any CoinPay
-          wallet, or let your own x402 payer do it automatically.
-        </p>
+        {renting ? (
+          <p class="muted">
+            Live offers, billed by the minute from your prepaid balance. A rental keeps running
+            while the balance pays for it and is destroyed at zero (disk included). Top up with any
+            CoinPay wallet, or let your own x402 payer do it automatically.
+          </p>
+        ) : (
+          <>
+            <p>
+              <strong>GPU renting is on c0mpute.com.</strong> r4ck finds the offer; c0mpute rents it
+              by the hour (Vast.ai and Thunder Compute), with the same live Vast offers you see
+              below. Each <em>Rent</em> button opens that offer there.
+            </p>
+            <p>
+              <a class="button primary" href={C0MPUTE_RENT} rel="noopener">
+                Rent a GPU on c0mpute.com ↗
+              </a>
+            </p>
+            <p class="muted small">
+              Agents: <code>POST https://c0mpute.com/api/v1/gpus/rentals</code> with{' '}
+              <code>{'{"offer_id":"vast:<id>","ssh_key":"ssh-ed25519 ..."}'}</code>, or the{' '}
+              <code>rent_gpu</code> tool on <code>https://c0mpute.com/api/mcp</code>. Prices below
+              are the provider's; c0mpute shows its final price before you rent.
+            </p>
+          </>
+        )}
       </header>
       {notice ? <p class="notice ok">{notice}</p> : null}
       {error ? <p class="notice error">{error}</p> : null}
 
-      {user && data ? (
+      {!renting ? null : user && data ? (
         <section class="panel" id="balance">
           <h2>Balance: {usd(data.balance_usd)}</h2>
           <p class="muted small">
@@ -130,7 +160,7 @@ export function GpusPage({
                 <th>VRAM</th>
                 <th>RAM</th>
                 <th>Where</th>
-                <th>$/h</th>
+                <th>{renting ? '$/h' : 'Provider $/h'}</th>
                 <th></th>
               </tr>
             </thead>
@@ -146,7 +176,11 @@ export function GpusPage({
                   <td>{o.location ?? '-'}</td>
                   <td>{usd(o.price_usd_per_hour, 3)}</td>
                   <td>
-                    {user ? (
+                    {!renting ? (
+                      <a class="button small" href={o.rent_url} rel="noopener">
+                        Rent on c0mpute ↗
+                      </a>
+                    ) : user ? (
                       <details>
                         <summary class="button small">Rent</summary>
                         <form method="post" action="/gpus/rent" class="stack">
@@ -194,7 +228,18 @@ export function GpusPage({
         {!offers.length && !offerError ? <p class="muted">No offer matches right now.</p> : null}
       </section>
 
-      {user && data ? (
+      {!renting && hasHistory ? (
+        <section class="panel" id="balance">
+          <h2>Your r4ck balance: {usd(data.balance_usd)}</h2>
+          <p class="muted small">
+            New rentals and top-ups are closed here. Rentals still running keep being billed by the
+            minute and can be stopped below; your balance and history stay readable, and{' '}
+            <code>r4ck balance</code> shows them too.
+          </p>
+        </section>
+      ) : null}
+
+      {user && data && (renting || hasHistory) ? (
         <>
           <section class="panel" id="rentals">
             <h2>Your rentals</h2>
@@ -251,65 +296,67 @@ export function GpusPage({
             )}
           </section>
 
-          <section class="panel" id="autopay">
-            <h2>Automatic top-up</h2>
-            <p class="muted small">
-              Read by <code>r4ck autopay</code>: when the balance is under the threshold it pays the
-              top-up amount over x402 from your CoinPay agent wallet, never more than the daily cap
-              (the server refuses over it too). Register the payer address as an agent wallet at
-              CoinPay to cap it there as well.
-            </p>
-            <form method="post" action="/gpus/settings" class="inline-form">
-              <label>
-                Top up when under $
-                <input
-                  type="number"
-                  name="low_balance_usd"
-                  step="0.01"
-                  min="0"
-                  value={String(data.autopay.low_balance_usd)}
-                />
-              </label>
-              <label>
-                by $
-                <input
-                  type="number"
-                  name="topup_usd"
-                  step="1"
-                  min="1"
-                  max="1000"
-                  value={String(data.autopay.topup_usd)}
-                />
-              </label>
-              <label>
-                at most $ a day
-                <input
-                  type="number"
-                  name="max_topup_per_day_usd"
-                  step="1"
-                  min="0"
-                  value={String(data.autopay.max_topup_per_day_usd)}
-                />
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  name="notify_email"
-                  value="1"
-                  checked={data.autopay.notify_email}
-                />{' '}
-                email me when low
-              </label>
-              <button class="button small" type="submit">
-                Save
-              </button>
-            </form>
-            <pre class="keybox">
-              <code>{`npm i -g @profullstack/r4ck @profullstack/x402-client
+          {renting ? (
+            <section class="panel" id="autopay">
+              <h2>Automatic top-up</h2>
+              <p class="muted small">
+                Read by <code>r4ck autopay</code>: when the balance is under the threshold it pays
+                the top-up amount over x402 from your CoinPay agent wallet, never more than the
+                daily cap (the server refuses over it too). Register the payer address as an agent
+                wallet at CoinPay to cap it there as well.
+              </p>
+              <form method="post" action="/gpus/settings" class="inline-form">
+                <label>
+                  Top up when under $
+                  <input
+                    type="number"
+                    name="low_balance_usd"
+                    step="0.01"
+                    min="0"
+                    value={String(data.autopay.low_balance_usd)}
+                  />
+                </label>
+                <label>
+                  by $
+                  <input
+                    type="number"
+                    name="topup_usd"
+                    step="1"
+                    min="1"
+                    max="1000"
+                    value={String(data.autopay.topup_usd)}
+                  />
+                </label>
+                <label>
+                  at most $ a day
+                  <input
+                    type="number"
+                    name="max_topup_per_day_usd"
+                    step="1"
+                    min="0"
+                    value={String(data.autopay.max_topup_per_day_usd)}
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="notify_email"
+                    value="1"
+                    checked={data.autopay.notify_email}
+                  />{' '}
+                  email me when low
+                </label>
+                <button class="button small" type="submit">
+                  Save
+                </button>
+              </form>
+              <pre class="keybox">
+                <code>{`npm i -g @profullstack/r4ck @profullstack/x402-client
 r4ck login                      # approve in the browser (CoinPay sign-in)
 X402_PRIVATE_KEY=0x... r4ck autopay   # your agent wallet key, stays on your machine`}</code>
-            </pre>
-          </section>
+              </pre>
+            </section>
+          ) : null}
 
           <section class="panel">
             <h2>Ledger</h2>

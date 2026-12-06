@@ -74,7 +74,7 @@ export function sendTopupReceipt({ email, amountUsd, balanceUsd, method }) {
     subject: `${config.siteName}: $${amountUsd.toFixed(2)} added to your balance`,
     lines: [
       `$${amountUsd.toFixed(2)} was added to your ${config.siteName} balance (${method}). Balance now: $${balanceUsd.toFixed(2)}.`,
-      `Rent a GPU: ${config.siteUrl}/gpus`,
+      'Rent a GPU by the hour on c0mpute.com: https://c0mpute.com/rent/gpu',
     ],
   });
 }

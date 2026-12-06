@@ -16,6 +16,16 @@ const int = (v) => (num(v) === null ? null : Math.round(num(v)));
 /** A spec outside what any offer sells is a parse error upstream, not a fact. */
 const bounded = (v, max) => (v === null || v < 0 || v > max ? null : v);
 const str = (v) => (v === undefined || v === null || v === '' ? null : String(v));
+/**
+ * A CPU read into the GPU field is not a GPU. DediRock's Ryzen servers arrived
+ * as `gpu.model: "AMD Ryzen 9 5950X 16 Cores / 32 Threads 32"` and ranked
+ * fourth-cheapest under "gpu" at $79. A model that also names a graphics card
+ * is kept.
+ */
+const CPU_WORDS = /ryzen|epyc|threadripper|opteron|xeon|\bcore i\d|\bcpu\b|processor|\bthreads?\b/i;
+const GPU_WORDS = /nvidia|geforce|radeon|rtx|gtx|quadro|tesla|instinct/i;
+export const isCpuModel = (model) =>
+  CPU_WORDS.test(String(model ?? '')) && !GPU_WORDS.test(String(model ?? ''));
 const domainOf = (url) => {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
@@ -33,7 +43,9 @@ export function itemToServer(item, rates = DEFAULT_RATES) {
   const loc = o.location ?? {};
   const storage = Array.isArray(o.storage) ? o.storage : [];
   const diskGb = storage.reduce((sum, s) => sum + (num(s?.size_gb) ?? 0), 0);
-  const gpu = compute.gpu && typeof compute.gpu === 'object' ? compute.gpu : null;
+  const stated = compute.gpu && typeof compute.gpu === 'object' ? compute.gpu : null;
+  const gpu = stated && !isCpuModel(stated.model) ? stated : null;
+  const notGpu = stated && !gpu;
   const kind = String(o.kind ?? 'vps').toLowerCase();
   const interval = str(price.interval)?.toLowerCase() ?? null;
   const monthly = monthlyUsd({ amount: price.amount, currency: price.currency, interval }, rates);
@@ -41,7 +53,7 @@ export function itemToServer(item, rates = DEFAULT_RATES) {
     d.priceHourly !== undefined && d.priceHourly !== null && price.currency === 'USD'
       ? num(d.priceHourly)
       : hourlyUsd(monthly);
-  const tags = Array.isArray(item.tags) ? item.tags : [];
+  const tags = (Array.isArray(item.tags) ? item.tags : []).filter((t) => !(notGpu && t === 'gpu'));
   const platform =
     str(d.platform) ??
     tags.find((t) => t.startsWith('platform:'))?.slice(9) ??
@@ -90,7 +102,9 @@ export function itemToServer(item, rates = DEFAULT_RATES) {
     platform,
     group: str(d.group),
     source: str(item.source),
-    summary: str(item.summary),
+    summary: notGpu
+      ? str(String(item.summary ?? '').replace(`GPU: ${stated.model}, `, ''))
+      : str(item.summary),
     tags,
     data: {
       offer: o,

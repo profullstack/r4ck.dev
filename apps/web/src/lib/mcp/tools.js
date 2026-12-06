@@ -72,6 +72,13 @@ const filterSchema = {
   order: { type: 'string', enum: ['asc', 'desc'] },
   limit: { type: 'integer', minimum: 1, maximum: 500 },
   offset: { type: 'integer', minimum: 0 },
+  per_provider: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 50,
+    description:
+      'At most this many rows per provider, applied in the requested order before limit/offset, so one provider with thousands of rows (Vast.ai GPUs) cannot fill every page. 0 = no cap. search_servers: no cap unless given. cheapest: 2 unless given or a provider is named. The reply carries total (rows under the cap), matched (rows matching at all) and per_provider.',
+  },
 };
 
 export const TOOLS = [
@@ -79,7 +86,7 @@ export const TOOLS = [
     name: 'search_servers',
     title: 'Search Servers for Sale',
     description:
-      'Search every offer by spec, price and place. Returns rows, how the sentence was understood, and facet counts for narrowing. Prices carry the billed amount and an estimated USD per month.',
+      'Search every offer by spec, price and place. Returns rows, how the sentence was understood, and facet counts for narrowing. Prices carry the billed amount and an estimated USD per month. Pass per_provider (1-50) to keep at most N rows per provider, for a list that spans providers; page with limit/offset.',
     schema: { type: 'object', properties: filterSchema },
     run: (args, ctx) => svc.runSearch(args, { access: ctx.access }),
   },
@@ -87,7 +94,7 @@ export const TOOLS = [
     name: 'cheapest',
     title: 'Cheapest Servers Meeting a Spec',
     description:
-      'The lowest priced rows that meet the given minimums, ranked by estimated monthly USD.',
+      'The lowest priced rows that meet the given minimums, ranked by estimated monthly USD, across providers: at most 2 rows per provider by default (per_provider, 0 = every row; no cap when a provider is named). Page with limit/offset; total counts rows under the cap, matched counts every matching row.',
     schema: { type: 'object', properties: filterSchema },
     run: (args, ctx) => svc.cheapest(args, { access: ctx.access }),
   },

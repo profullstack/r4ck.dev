@@ -10,6 +10,12 @@ curl -s 'https://r4ck.dev/api/v1/search?q=h100+gpu+hourly' -H 'accept: applicati
 claude mcp add r4ck -- r4ck mcp
 ```
 
+## Renting a GPU: on c0mpute.com
+
+r4ck is the search engine; it does not rent. GPU rows from Vast.ai and Thunder Compute carry a `rent_url` (and a "Rent by the hour on c0mpute.com" button) that opens the offer on [c0mpute.com/rent/gpu](https://c0mpute.com/rent/gpu); `/gpus` lists live Vast offers with a Rent button per row that does the same. Agents rent with `POST https://c0mpute.com/api/v1/gpus/rentals` (`{"offer_id":"vast:<id>"|"thunder:<spec>","ssh_key":"..."}`) or the `rent_gpu` MCP tool on `https://c0mpute.com/api/mcp`. r4ck's old rent endpoints answer `410 Gone` with `{error, rent_at, api}`; `r4ck rent` prints the same hand-off.
+
+r4ck's own prepaid rentals are switched off (`RENTALS_ENABLED`, default off). Balances, ledgers and any rental still running stay readable and stoppable, and the billing worker keeps billing and ending live rentals while `VAST_API_KEY` is set.
+
 ## What is in the box
 
 | Surface | Where |

@@ -2,6 +2,7 @@ import { config } from '@r4ck/config';
 import { sql } from '@r4ck/db';
 import { getUserById } from '@r4ck/db/accounts';
 import * as billing from '@r4ck/db/billing';
+import { rentUrl } from './c0mpute.js';
 import { Denied } from './http.js';
 import { sendLowBalance } from './mail.js';
 import { createVast, DEFAULT_IMAGE, IMAGES, onstartFor, VastError, validSshKey } from './vast.js';
@@ -20,6 +21,13 @@ export const setVast = (v) => {
 
 const { MICROS, toMicros, toUsd } = billing;
 
+/**
+ * Whether r4ck takes NEW rentals and top-ups. Off by default: renting moved to
+ * c0mpute.com. Live rentals are still billed and ended by the worker either
+ * way, and balances stay readable. Tests flip it.
+ */
+export const rentalSwitch = { enabled: config.rentals.enabled };
+
 /** What the account pays for a provider $/h: cost plus margin, rounded up to a micro. */
 export const priceMicros = (costUsdPerHour, margin = config.rentals.margin) =>
   Math.ceil(toMicros(costUsdPerHour) * (1 + Math.max(0, margin)));
@@ -33,7 +41,7 @@ export const resetHouseCache = () => {
 
 /** Why nothing may be rented on the house account now, or null. */
 export async function houseBlock(extraCostUsdPerHour = 0) {
-  if (!config.rentals.enabled) return 'GPU rentals are switched off';
+  if (!rentalSwitch.enabled) return 'GPU rentals are switched off';
   if (Date.now() - houseCache.at > 60_000) {
     try {
       houseCache = { at: Date.now(), funds: await vast.funds(), error: null };
@@ -71,10 +79,14 @@ export function parseOfferQuery(q = {}) {
   };
 }
 
-/** Provider offers priced for the account. */
+/** The margin r4ck adds: none while renting is handed off (c0mpute sets its own price). */
+export const activeMargin = () => (rentalSwitch.enabled ? config.rentals.margin : 0);
+
+/** Provider offers priced for the account (at provider cost while renting is on c0mpute). */
 export async function offers(q) {
   const p = parseOfferQuery(q);
-  const costCap = p.maxPriceUsdPerHour / (1 + Math.max(0, config.rentals.margin));
+  const margin = activeMargin();
+  const costCap = p.maxPriceUsdPerHour / (1 + Math.max(0, margin));
   const rows = await vast.offers({
     gpu: p.gpu,
     numGpus: p.numGpus,
@@ -87,7 +99,8 @@ export async function offers(q) {
     ...o,
     provider: 'vast',
     disk_gb: p.diskGb,
-    price_usd_per_hour: toUsd(priceMicros(cost_usd_per_hour)),
+    price_usd_per_hour: toUsd(priceMicros(cost_usd_per_hour, margin)),
+    rent_url: rentUrl(`vast:${o.offer_id}`),
     _cost: cost_usd_per_hour,
   }));
 }
@@ -333,8 +346,14 @@ async function maybeNotifyLow(userId, balance) {
 }
 
 let timer = null;
+/**
+ * Runs whenever the provider key is set, even with new rentals switched off:
+ * it only touches rentals that are still live (bills them, ends them at zero
+ * balance or end time, refunds what never booted), so nobody is left running
+ * unbilled or billed for nothing after the move to c0mpute.com.
+ */
 export function startRentalWorker() {
-  if (timer || !config.rentals.enabled || !config.rentals.vastKey) return;
+  if (timer || !config.rentals.vastKey) return;
   let running = false;
   timer = setInterval(async () => {
     if (running) return;

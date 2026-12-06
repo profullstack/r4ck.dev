@@ -44,12 +44,13 @@ Cheapest priced plan: ${money(s.cheapest_usd)} a month. Last sync: ${s.synced_at
 - \`GET ${site}/api/v1/search\` — the search. Parameters: ${ALL_PARAMS.join(', ')}.
   \`q\` is free text and is parsed: "2 vcpu 4gb under $10 in germany" becomes min_vcpu=2, min_ram=4,
   max_price=10, country=DE. Lists are comma separated. Sizes are GB, prices USD a month.
-  Answers {query, understood, total, limit, offset, facets, servers[], agent{curl, cli, mcp}}.
+  \`per_provider=N\` (1-50) keeps at most N rows per provider before paging, so one provider cannot fill a page.
+  Answers {query, understood, total, matched, per_provider, limit, offset, facets, servers[], agent{curl, cli, mcp}, next}.
 - \`GET ${site}/api/v1/search.csv\` — the same rows as CSV (key or pass).
 - \`GET ${site}/api/v1/parse?q=…\` — what a sentence becomes, without running it.
 - \`GET ${site}/api/v1/servers/:id\` — one offer with provider, price history and similar rows.
 - \`GET ${site}/api/v1/compare?ids=1,2,3\` — up to 20 rows side by side.
-- \`GET ${site}/api/v1/cheapest?min_vcpu=2&min_ram=4\` — the cheapest rows meeting a spec.
+- \`GET ${site}/api/v1/cheapest?min_vcpu=2&min_ram=4\` — the cheapest rows meeting a spec, at most 2 per provider unless per_provider says otherwise (0 = every row).
 - \`GET ${site}/api/v1/facets\` — every facet value with its count, optionally under a filter.
 - \`GET ${site}/api/v1/providers\` — providers; q, has (api,cli,terraform,mcp), country, category, runtime.
 - \`GET ${site}/api/v1/providers/:slug\` — one provider with every offer it sells here.
@@ -115,6 +116,14 @@ A count is how many rows remain if you choose that value next. Pick one and repe
 \`GET ${site}/api/v1/compare?ids=…\` lays up to 20 rows side by side. Sort by \`value\` for USD per
 (vCPU + GB of RAM). Quote \`price.monthly_usd\` as an estimate and \`price.amount price.currency
 per price.interval\` as the fact. Link \`page\` (this site) or \`url\` (the provider's page).
+
+## Renting a GPU happens on c0mpute.com
+
+r4ck finds GPUs; it does not rent them. A Vast.ai or Thunder Compute row carries \`rent_url\`, the
+offer on https://c0mpute.com/rent/gpu. \`GET ${site}/api/v1/gpus/offers\` lists live Vast offers,
+each with its \`rent_url\` (c0mpute offer id \`vast:<offer_id>\`). To rent: \`POST
+https://c0mpute.com/api/v1/gpus/rentals\` with {offer_id, ssh_key, hours?}, or the \`rent_gpu\` tool on
+https://c0mpute.com/api/mcp. r4ck's own rent endpoints answer 410 with the same pointers.
 
 ## Prefer providers a machine can drive
 
