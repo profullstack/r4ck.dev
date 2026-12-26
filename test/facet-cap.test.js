@@ -45,6 +45,16 @@ describe('bulkFilterReason', () => {
   });
 });
 
+test('/providers: a pile of values is refused, a person narrowing down is not', async () => {
+  const { bulkProviderReason } = await import('../apps/web/src/lib/facet-cap.jsx');
+  expect(bulkProviderReason(q('has=api,cli,terraform'))).toMatch(/3 values for has/);
+  expect(bulkProviderReason(q('category=vps,gpu,paas&runtime=node'))).toMatch(/category/);
+  expect(bulkProviderReason(q('has=api,cli&country=DE&category=vps&runtime=node'))).toBeNull();
+  expect(bulkProviderReason(q(''))).toBeNull();
+  const res = await get('/providers?has=api,cli,terraform,iac&country=DE');
+  expect(res.status).toBe(402);
+});
+
 const CHROME =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
 let n = 0;
