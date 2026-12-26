@@ -3,7 +3,7 @@ import * as auth from '@r4ck/auth';
 import { config } from '@r4ck/config';
 import * as accounts from '@r4ck/db/accounts';
 import * as credits from '../lib/credits.js';
-import { bulkFilterReason, bulkFilterRefusal } from '../lib/facet-cap.jsx';
+import { bulkFilterReason, bulkFilterRefusal, bulkProviderReason } from '../lib/facet-cap.jsx';
 import { accessFor } from '../lib/gate.js';
 import { Denied, notice, render, requireUser, respond, wantsJson } from '../lib/http.js';
 import { profiles } from '../lib/profile.js';
@@ -143,6 +143,10 @@ export function registerPages(app) {
 
   app.get('/providers', async (c) => {
     const params = raw(c);
+    if ((await accessFor(c)).plan === 'anon') {
+      const reason = bulkProviderReason(params);
+      if (reason) return bulkFilterRefusal(c, reason);
+    }
     const r = await svc.providers({ ...params, limit: 500 });
     if (wantsJson(c)) return c.json(r);
     return c.html(await render(<Providers user={c.get('user')} result={r} params={params} />));

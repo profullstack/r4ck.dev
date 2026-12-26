@@ -42,6 +42,17 @@ export function bulkFilterReason(params) {
   return null;
 }
 
+/** The same for /providers, whose filters are lists of country, automation, category and runtime. */
+export function bulkProviderReason(params) {
+  for (const k of ['country', 'has', 'category', 'runtime']) {
+    const n = String(params?.[k] ?? '')
+      .split(',')
+      .filter((v) => v.trim()).length;
+    if (n > MAX_VALUES) return `${n} values for ${k} (anonymous searches take up to ${MAX_VALUES})`;
+  }
+  return null;
+}
+
 /** The 402 for bulk filtering: the gateway's x402 offer, with a message that says why. */
 export async function bulkFilterRefusal(c, reason) {
   const message = `Bulk filtering needs a pass or a free account: ${reason}. Sign in or make a free API key at ${config.siteUrl}/settings, or buy a pass at ${config.siteUrl}/crawl.`;
