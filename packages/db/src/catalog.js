@@ -234,14 +234,18 @@ export async function listProviders({
   offset = 0,
   sort = 'name',
 } = {}) {
+  // Servers are counted once for all providers, not three times per provider.
   const rows = await sql`
+    with offers as (
+      select provider, count(*)::int as n, min(monthly_usd) filter (where monthly_usd > 0) as from_usd
+      from servers group by provider
+    )
     select p.slug, p.name, p.domain, p.url, p.summary, p.image_url, p.country, p.regions, p.categories, p.features,
       p.runtimes, p.automation, p.ownership, p.price_from, p.green, p.api_docs, p.cli, p.status_url, p.github,
       p.terraform, p.attribution, p.updated_at, p.data->>'source' as source,
       count(*) over() as total,
-      (select count(*)::int from servers s where s.provider = p.slug) as server_count,
-      (select min(monthly_usd) from servers s where s.provider = p.slug and monthly_usd > 0) as from_usd
-    from providers p
+      coalesce(o.n, 0) as server_count, o.from_usd
+    from providers p left join offers o on o.provider = p.slug
     where (${q === ''} or p.search @@ websearch_to_tsquery('simple', ${q}) or p.name ilike ${`%${q}%`} or p.domain ilike ${`%${q}%`})
       and (${has.length === 0} or p.automation @> ${pgArray(has)}::text[])
       and (${country.length === 0} or p.country = any(${pgArray(country)}::text[]) or p.regions && ${pgArray(country)}::text[])
@@ -249,9 +253,9 @@ export async function listProviders({
       and (${runtime.length === 0} or p.runtimes && ${pgArray(runtime)}::text[])
       and (${green === null} or p.green = ${Boolean(green)})
     order by
-      case when ${sort === 'servers'} then (select count(*) from servers s where s.provider = p.slug) end desc nulls last,
-      case when ${sort === 'price'} then (select min(monthly_usd) from servers s where s.provider = p.slug and monthly_usd > 0) end asc nulls last,
-      not exists (select 1 from servers s where s.provider = p.slug) asc,
+      case when ${sort === 'servers'} then coalesce(o.n, 0) end desc nulls last,
+      case when ${sort === 'price'} then o.from_usd end asc nulls last,
+      o.n is null asc,
       (p.data->>'inferred') = 'true' asc, p.name asc
     limit ${Math.min(Math.max(1, limit), 500)} offset ${Math.max(0, offset)}
   `;
