@@ -4,6 +4,7 @@ import * as accounts from '@r4ck/db/accounts';
 import * as cat from '@r4ck/db/catalog';
 import { facets as facetCounts, search } from '@r4ck/db/search';
 import { Denied } from './http.js';
+import { remember } from './remember.js';
 import { agentViews, dealOut, providerOut, serverOut } from './serialize.js';
 
 /**
@@ -144,13 +145,17 @@ export async function facetsOnly(raw) {
   return { query: filters, facets: await facetCounts(filters) };
 }
 
+/** The list changes when the sync runs, not per request: a minute old is fine. */
+const providerList = remember(cat.listProviders);
+const providerFacetList = remember(cat.providerFacets);
+
 export async function providers(raw = {}) {
   const csv = (v) =>
     (Array.isArray(v) ? v : String(v ?? '').split(','))
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
   const country = csv(raw.country).map((c) => c.toUpperCase());
-  const r = await cat.listProviders({
+  const r = await providerList({
     q: String(raw.q ?? '').trim(),
     has: csv(raw.has),
     country,
@@ -167,7 +172,7 @@ export async function providers(raw = {}) {
   return {
     total: r.total,
     providers: r.providers.map(providerOut),
-    facets: await cat.providerFacets(),
+    facets: await providerFacetList(),
   };
 }
 
