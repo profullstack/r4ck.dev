@@ -134,7 +134,7 @@ export const TOOLS = [
     name: 'list_providers',
     title: 'List Providers',
     description:
-      'Hosting providers with their automation (api, cli, terraform, mcp), country, categories and runtimes. Filter with has, country, category, runtime, q.',
+      'Hosting providers with their automation (api, cli, terraform, mcp), country, categories and runtimes. Filter with has, country, category, runtime, q. category=["seedbox"] lists seedbox providers; that reply also carries featured: our own product, marked ours: true, beside the rows and not counted in total.',
     schema: {
       type: 'object',
       properties: {

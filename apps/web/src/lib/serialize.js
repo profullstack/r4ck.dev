@@ -1,5 +1,12 @@
 import { config } from '@r4ck/config';
-import { countryName, paramsFrom, ramGb } from '@r4ck/core';
+import {
+  countryName,
+  FEATURED_DISCLOSURE,
+  FEATURED_LABEL,
+  featuredText,
+  paramsFrom,
+  ramGb,
+} from '@r4ck/core';
 import { rentUrlForServer } from './c0mpute.js';
 
 /** The JSON shapes the API, the CLI and the MCP tools all return. */
@@ -96,6 +103,109 @@ export function providerOut(p) {
     source: p.source ?? p.data?.source ?? null,
     updated_at: p.updated_at,
     page: `${config.siteUrl}/providers/${p.slug}`,
+    ...seedboxOut(p.seedbox),
+  };
+}
+
+/**
+ * What the seedbox register says about a provider in the `seedbox` category.
+ * `from_eur_monthly` is the cheapest monthly plan as the register read it, in
+ * euros; null when it has no monthly price for the provider.
+ */
+function seedboxOut(sb) {
+  if (!sb || typeof sb !== 'object') return {};
+  return {
+    seedbox: {
+      plans: Number(sb.plans) || 0,
+      from_eur_monthly: num(sb.from_eur_monthly),
+      apps: sb.apps ?? [],
+      payments: sb.payments ?? [],
+      status: sb.status ?? null,
+      checked_at: sb.checked_at ?? null,
+      pricing_url: sb.pricing_url ?? null,
+      register_url: sb.register_url ?? null,
+    },
+  };
+}
+
+/**
+ * One of our own products (featured.json), as every surface returns it: under
+ * `featured`, beside the results and never among them. `label` and
+ * `disclosure` are the words the page prints; `ours` is the same thing for a
+ * machine. `pricing.monthly_usd` is null on purpose: a prepaid pack is paid
+ * once, so there is no monthly price to compare or sort by.
+ */
+export function featuredOut(e) {
+  if (!e) return null;
+  const text = featuredText(e);
+  const p = e.pricing ?? null;
+  return {
+    slug: e.slug,
+    name: e.name,
+    label: FEATURED_LABEL,
+    ours: true,
+    disclosure: FEATURED_DISCLOSURE,
+    category: e.category,
+    url: e.url,
+    domain: e.domain ?? null,
+    summary: e.summary,
+    pricing: p
+      ? {
+          model: p.model ?? null,
+          currency: p.currency ?? null,
+          per_gb_downloaded: num(p.per_gb_downloaded),
+          packs: (p.packs ?? []).map((k) => ({ gb: Number(k.gb), price: Number(k.price) })),
+          monthly_usd: null,
+          note: 'Prepaid: a pack is paid once. Not a monthly price.',
+        }
+      : null,
+    payment: e.payment ?? null,
+    locations: (e.locations ?? []).map((l) => ({
+      city: l.city ?? null,
+      country: { code: l.country, name: countryName(l.country) },
+    })),
+    also: (e.also ?? []).map((a) => ({ text: a.text, url: a.url ?? null })),
+    requires: e.requires ?? null,
+    text,
+    checked: e.checked,
+    page: `${config.siteUrl}/providers/${e.slug}`,
+  };
+}
+
+/**
+ * The same product in the shape of a provider, for /providers/:slug and
+ * get_provider. Every field we have no fact for is empty, not guessed.
+ */
+export function oursProviderOut(e) {
+  const f = featuredOut(e);
+  return {
+    slug: e.slug,
+    name: e.name,
+    domain: e.domain ?? null,
+    url: e.url,
+    summary: e.summary,
+    image_url: null,
+    country: null,
+    regions: [...new Set((e.locations ?? []).map((l) => l.country))],
+    categories: [e.category],
+    features: [],
+    runtimes: [],
+    automation: [],
+    ownership: null,
+    price_from: null,
+    green: false,
+    links: { api_docs: null, cli: null, status: null, github: null, terraform: null },
+    servers: 0,
+    from_usd: null,
+    kinds: undefined,
+    attribution: null,
+    source: 'featured.json',
+    updated_at: `${e.checked}T00:00:00.000Z`,
+    page: f.page,
+    ours: true,
+    label: f.label,
+    disclosure: f.disclosure,
+    featured: f,
   };
 }
 

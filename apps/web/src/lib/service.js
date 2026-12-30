@@ -1,11 +1,26 @@
 import { config } from '@r4ck/config';
-import { countriesFor, countryName, describeFilters, filtersFrom, parseQuery } from '@r4ck/core';
+import {
+  countriesFor,
+  countryName,
+  describeFilters,
+  featuredBySlug,
+  featuredFor,
+  filtersFrom,
+  parseQuery,
+} from '@r4ck/core';
 import * as accounts from '@r4ck/db/accounts';
 import * as cat from '@r4ck/db/catalog';
 import { facets as facetCounts, search } from '@r4ck/db/search';
 import { Denied } from './http.js';
 import { remember } from './remember.js';
-import { agentViews, dealOut, providerOut, serverOut } from './serialize.js';
+import {
+  agentViews,
+  dealOut,
+  featuredOut,
+  oursProviderOut,
+  providerOut,
+  serverOut,
+} from './serialize.js';
 
 /**
  * What the API, the page, the CLI and the MCP tools all call. One
@@ -30,8 +45,17 @@ export function resolveFilters(raw) {
   return { filters, understood, explicit };
 }
 
+/**
+ * `featured` for a reply: our own product when the words asked for it, as an
+ * extra key. Absent otherwise, so a reply that is not about it is unchanged.
+ */
+const featuredKey = (texts) => {
+  const hits = featuredFor(texts).map(featuredOut);
+  return hits.length ? { featured: hits } : {};
+};
+
 export async function runSearch(raw, { access, withFacets = true } = {}) {
-  const { filters, understood } = resolveFilters(raw);
+  const { filters, understood, explicit } = resolveFilters(raw);
   const maxRows = access?.maxRows ?? config.api.anonMaxLimit;
   const limit = Math.min(Number(filters.limit) || 25, maxRows);
   const offset = Number(filters.offset) || 0;
@@ -59,6 +83,8 @@ export async function runSearch(raw, { access, withFacets = true } = {}) {
     sort: result.sort,
     order: result.order,
     facets: facets ?? undefined,
+    // Matched on the words as typed, before the parser takes "in germany" out of them.
+    ...featuredKey(explicit.q),
     servers: result.servers.map(serverOut),
     agent: agentViews(query, {
       limit: limit !== 25 ? limit : undefined,
@@ -171,12 +197,17 @@ export async function providers(raw = {}) {
   });
   return {
     total: r.total,
+    // Ours first on a seedbox list, beside the rows and not counted among them.
+    ...featuredKey([raw.q, ...csv(raw.category)]),
     providers: r.providers.map(providerOut),
     facets: await providerFacetList(),
   };
 }
 
 export async function provider(slug) {
+  // Our own product has a page here and no row in the mirror (see featured.json).
+  const ours = featuredBySlug(slug);
+  if (ours) return { provider: oursProviderOut(ours), servers: [] };
   const p = await cat.getProvider(slug);
   if (!p) throw new Denied(`No provider called ${slug}.`, 404);
   const rows = await cat.providerServers(p.slug);

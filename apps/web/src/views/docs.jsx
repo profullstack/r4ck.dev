@@ -177,7 +177,7 @@ export function ApiDocs({ user }) {
               ['GET /api/v1/compare?ids=', 'Up to 20 offers side by side.'],
               [
                 'GET /api/v1/providers',
-                'q, has, country, category, runtime, green, sort (name, servers, price).',
+                'q, has, country, category (vps, gpu, storage, seedbox…), runtime, green, sort (name, servers, price). A seedbox list also carries featured: our own product, marked ours: true, beside the rows and not counted in total.',
               ],
               ['GET /api/v1/providers/:slug', 'One provider with every offer indexed for it.'],
               ['GET /api/v1/deals', 'Deals and stories.'],

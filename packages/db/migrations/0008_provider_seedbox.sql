@@ -1,0 +1,11 @@
+-- Seedbox providers (2026-12-30).
+--
+-- `seedbox` is a provider category like `storage` or `vps`: a value in
+-- providers.categories, filtered by /providers?category=seedbox. Its rows come
+-- from the ch4nnels.com seedbox register (NicheDB collection `seedboxes`), and
+-- this column holds what that register says about one: how many plans it has,
+-- its cheapest MONTHLY price in euros (null when the register has none), apps,
+-- payment methods and where its plans are listed. A column of its own because
+-- a host can be in both catalogues, and the hosting sync rewrites the rest of
+-- the row; null for every provider the register does not list.
+alter table providers add column if not exists seedbox jsonb;

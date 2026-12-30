@@ -27,7 +27,11 @@ export async function upsertProvider(p, { overwriteInferred = true } = {}) {
       image_url = coalesce(excluded.image_url, providers.image_url),
       country = coalesce(excluded.country, providers.country),
       regions = case when cardinality(excluded.regions) > 0 then excluded.regions else providers.regions end,
-      categories = case when cardinality(excluded.categories) > 0 then excluded.categories else providers.categories end,
+      categories = case when cardinality(excluded.categories) > 0
+        then excluded.categories || case
+          when providers.seedbox is not null and not ('seedbox' = any(excluded.categories))
+          then array['seedbox'] else '{}'::text[] end
+        else providers.categories end,
       features = case when cardinality(excluded.features) > 0 then excluded.features else providers.features end,
       runtimes = case when cardinality(excluded.runtimes) > 0 then excluded.runtimes else providers.runtimes end,
       automation = case when cardinality(excluded.automation) > 0 then excluded.automation else providers.automation end,
@@ -46,6 +50,69 @@ export async function upsertProvider(p, { overwriteInferred = true } = {}) {
     returning slug, (xmax = 0) as created
   `;
   return row;
+}
+
+/**
+ * The provider row a seedbox register entry belongs to, if one exists: by its
+ * own slug, or by its domain when the hosting catalogue already knows the host.
+ */
+export async function providerForSeedbox({ slug, domain }) {
+  const [row] = await sql`
+    select slug, nichedb_id from providers
+    where slug = ${slug} or (${domain}::text is not null and (domain = ${domain} or slug = ${domain}))
+    order by (slug = ${slug}) desc limit 1
+  `;
+  return row
+    ? { slug: row.slug, nichedb_id: row.nichedb_id === null ? null : Number(row.nichedb_id) }
+    : null;
+}
+
+/**
+ * A provider the seedbox register lists and the hosting catalogue does not:
+ * its row is written from the register. On a later read the register's own
+ * columns are refreshed, and `data` is left as it was first written.
+ * The jsonb values go in as text and are cast, so they are stored as objects.
+ */
+export async function upsertSeedboxProvider(p) {
+  const [row] = await sql`
+    insert into providers (slug, nichedb_id, name, domain, url, summary, image_url, country, regions, categories,
+      features, attribution, data, seedbox, updated_at, synced_at)
+    values (${p.slug}, ${p.nichedb_id}, ${p.name}, ${p.domain}, ${p.url}, ${p.summary}, ${p.image_url}, ${p.country},
+      ${arr(p.regions)}::text[], ${arr(p.categories)}::text[], ${arr(p.features)}::text[], ${p.attribution},
+      ${json({ source: p.data?.source ?? null })}::text::jsonb, ${json(p.data?.seedbox)}::text::jsonb,
+      ${p.updated_at}, now())
+    on conflict (slug) do update set
+      name = excluded.name,
+      domain = coalesce(excluded.domain, providers.domain),
+      url = coalesce(excluded.url, providers.url),
+      summary = coalesce(excluded.summary, providers.summary),
+      image_url = coalesce(excluded.image_url, providers.image_url),
+      country = coalesce(excluded.country, providers.country),
+      regions = case when cardinality(excluded.regions) > 0 then excluded.regions else providers.regions end,
+      categories = case when 'seedbox' = any(providers.categories) then providers.categories
+        else array_append(providers.categories, 'seedbox') end,
+      features = case when cardinality(excluded.features) > 0 then excluded.features else providers.features end,
+      attribution = coalesce(excluded.attribution, providers.attribution),
+      seedbox = excluded.seedbox,
+      updated_at = greatest(excluded.updated_at, providers.updated_at),
+      synced_at = now()
+    returning slug, (xmax = 0) as created
+  `;
+  return row;
+}
+
+/**
+ * A host the hosting catalogue already has, which the seedbox register lists
+ * too: it gains the category and the register's facts, and the rest of its row
+ * is left alone. upsertProvider keeps the category through later syncs.
+ */
+export async function tagSeedboxProvider(slug, facts) {
+  await sql`
+    update providers set
+      categories = case when 'seedbox' = any(categories) then categories else array_append(categories, 'seedbox') end,
+      seedbox = ${json(facts)}::text::jsonb
+    where slug = ${slug}
+  `;
 }
 
 /** Storefront hosts name themselves by domain; the register knows some of them. */
@@ -211,7 +278,11 @@ export async function getProvider(slug) {
     from providers p where p.slug = ${String(slug).toLowerCase()} or p.domain = ${String(slug).toLowerCase()}
     limit 1
   `;
-  return row ? withJson([row])[0] : null;
+  if (!row) return null;
+  const { seedbox, ...rest } = withJson([row])[0];
+  return seedbox === null || seedbox === undefined
+    ? rest
+    : { ...rest, seedbox: jsonb(seedbox, null) };
 }
 
 export async function providerServers(slug, { limit = 200 } = {}) {
@@ -242,7 +313,7 @@ export async function listProviders({
     )
     select p.slug, p.name, p.domain, p.url, p.summary, p.image_url, p.country, p.regions, p.categories, p.features,
       p.runtimes, p.automation, p.ownership, p.price_from, p.green, p.api_docs, p.cli, p.status_url, p.github,
-      p.terraform, p.attribution, p.updated_at, p.data->>'source' as source,
+      p.terraform, p.attribution, p.updated_at, p.data->>'source' as source, p.seedbox,
       count(*) over() as total,
       coalesce(o.n, 0) as server_count, o.from_usd
     from providers p left join offers o on o.provider = p.slug
@@ -261,7 +332,10 @@ export async function listProviders({
   `;
   return {
     total: rows.length ? Number(rows[0].total) : 0,
-    providers: rows.map(({ total: _t, ...r }) => r),
+    providers: rows.map(({ total: _t, seedbox, ...r }) => ({
+      ...r,
+      ...(seedbox === null || seedbox === undefined ? {} : { seedbox: jsonb(seedbox, null) }),
+    })),
   };
 }
 

@@ -1,0 +1,49 @@
+{
+  "about": "Our own products, each shown as one labelled card on searches that ask for what it sells. Never a row in the index: the catalogue is a mirror of NicheDB and a sync rewrites it. Every entry must say ours: true, and every fact here must be one we can stand behind; a field we cannot fill truthfully is left out. Read by packages/core/src/featured.js, which refuses a bad entry at load.",
+  "entries": [
+    {
+      "slug": "bittorrented",
+      "name": "BitTorrented seedbox",
+      "domain": "bittorrented.com",
+      "url": "https://bittorrented.com/seedboxes",
+      "ours": true,
+      "category": "seedbox",
+      "checked": "2026-12-30",
+      "match": [
+        "seedbox",
+        "seedboxes",
+        "seed box",
+        "seed boxes",
+        "torrent",
+        "torrents",
+        "torrenting",
+        "bittorrent",
+        "bittorrented"
+      ],
+      "summary": "Our own hosted seedbox, prepaid per GB downloaded instead of a monthly plan.",
+      "pricing": {
+        "model": "prepaid",
+        "currency": "USD",
+        "per_gb_downloaded": 0.008,
+        "packs": [{ "gb": 125, "price": 1 }, { "gb": 500, "price": 4 }, { "gb": 2000, "price": 16 }]
+      },
+      "payment": "Paid in crypto via CoinPay.",
+      "locations": [
+        { "city": "Vienna", "country": "AT" },
+        { "city": "Los Gatos", "country": "US" },
+        { "country": "JP" }
+      ],
+      "also": [
+        {
+          "text": "Connect your own seedbox (torlink).",
+          "url": "https://bittorrented.com/seedboxes"
+        },
+        {
+          "text": "Make a torrent from files on your device in the browser and seed it on your own boxes with no time limit.",
+          "url": "https://bittorrented.com/seedboxes?tab=create"
+        }
+      ],
+      "requires": "Needs a BitTorrented account with an active plan. Legal content only."
+    }
+  ]
+}

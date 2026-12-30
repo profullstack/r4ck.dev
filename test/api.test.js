@@ -11,7 +11,7 @@ if (!url) {
   const { migrate } = await import('@r4ck/db/migrate');
   const { sql } = await import('@r4ck/db');
   const cat = await import('@r4ck/db/catalog');
-  const { syncOnce } = await import('@r4ck/sync');
+  const { syncOnce, syncSeedboxes } = await import('@r4ck/sync');
   const { app } = await import('../apps/web/src/app.js');
   const auth = await import('@r4ck/auth');
   const accounts = await import('@r4ck/db/accounts');
@@ -559,6 +559,293 @@ if (!url) {
       `;
       expect(spent.length).toBe(0);
       expect((await app.request('/api/v1/me/profile')).status).toBe(401);
+    });
+  });
+
+  describe('seedboxes: a provider category, and our own one beside it', () => {
+    const box = (id, slug, website, data = {}, extra = {}) => ({
+      id,
+      collection: 'seedboxes',
+      source: 'ch4nnels-seedboxes',
+      adapter: 'ch4nnels',
+      kind: 'provider',
+      title: slug,
+      summary: `${slug} seedbox hosting`,
+      url: `https://ch4nnels.com/seedboxes/${slug}`,
+      tags: ['seedbox'],
+      updated_at: '2026-12-16T00:00:00Z',
+      data: {
+        slug,
+        website,
+        hq: null,
+        locations: ['NL'],
+        features: ['shared'],
+        apps: ['plex'],
+        payments: ['crypto'],
+        plans: 3,
+        status: 'verified',
+        checkedAt: '2026-10-19',
+        credit: 'ch4nnels.com seedbox register',
+        fromEurMonthly: 4.3,
+        ...data,
+      },
+      ...extra,
+    });
+    const REGISTER = [
+      box(90101, 'boxone', 'https://www.boxone.example'),
+      // A host the hosting catalogue already has: it keeps its row and gains the category.
+      box(90102, 'testhost-seedbox', 'https://testhost.example'),
+      // Our own product as the mirror carries it today (no `ours` field yet)...
+      box(90103, 'bittorrented', 'https://bittorrented.com', { fromEurMonthly: null, plans: 3 }),
+      // ...and a row marked ours the way the register will mark it.
+      box(
+        90104,
+        'house-box',
+        'https://house-box.example',
+        { ours: true, featured: true },
+        {
+          tags: ['seedbox', 'ours'],
+        },
+      ),
+      // A prepaid pack: a plan row, one-off price. Never a server offer here.
+      {
+        id: 90105,
+        collection: 'seedboxes',
+        source: 'ch4nnels-seedboxes',
+        kind: 'plan',
+        title: 'BitTorrented seedbox 125 GB',
+        summary: '$1 one-off, 125 GB prepaid download',
+        url: 'https://ch4nnels.com/seedboxes/bittorrented',
+        tags: ['seedbox', 'prepaid'],
+        data: { provider: 'bittorrented', price: null, priceOnce: 1, billing: 'prepaid' },
+      },
+    ];
+    const wipe = () =>
+      sql`delete from providers where slug in ('boxone', 'testhost-seedbox', 'bittorrented', 'house-box')`;
+    const html = async (path) => {
+      const r = await app.request(path, {
+        headers: { accept: 'text/html', 'x-real-ip': '203.0.113.21' },
+      });
+      return { status: r.status, text: await r.text(), location: r.headers.get('location') };
+    };
+    let counts;
+    let serversBefore;
+    beforeAll(async () => {
+      await wipe();
+      [{ n: serversBefore }] = await sql`select count(*)::int as n from servers`;
+      counts = await syncSeedboxes({
+        log: () => {},
+        items: (async function* () {
+          yield REGISTER;
+        })(),
+      });
+    });
+    // A hook must get a real promise back: a query object alone is never awaited.
+    afterAll(async () => {
+      await wipe();
+    });
+
+    test('only third-party provider rows are written; ours and plans are not', async () => {
+      expect(counts).toMatchObject({ providers: 1, tagged: 1, ours: 2, skipped: 1, failed: 0 });
+      const [{ n }] = await sql`select count(*)::int as n from servers`;
+      expect(n).toBe(serversBefore);
+      const ours =
+        await sql`select slug from providers where slug in ('bittorrented', 'house-box') or domain in ('bittorrented.com', 'house-box.example')`;
+      expect(ours.length).toBe(0);
+    });
+
+    test('category=seedbox lists them like any category, ours beside the rows', async () => {
+      const r = await (await req('/api/v1/providers?category=seedbox')).json();
+      expect(r.providers.map((p) => p.slug).sort()).toEqual(['boxone', 'testhost']);
+      expect(r.total).toBe(2);
+      expect(r.facets.category.find((c) => c.value === 'seedbox').count).toBe(2);
+      expect(r.featured.length).toBe(1);
+      expect(r.featured[0]).toMatchObject({
+        slug: 'bittorrented',
+        label: 'Recommended',
+        ours: true,
+        disclosure: 'Ours: run by the same team as r4ck',
+        url: 'https://bittorrented.com/seedboxes',
+      });
+      const one = r.providers.find((p) => p.slug === 'boxone');
+      expect(one.categories).toEqual(['seedbox']);
+      expect(one.domain).toBe('boxone.example');
+      expect(one.seedbox).toMatchObject({
+        plans: 3,
+        from_eur_monthly: 4.3,
+        register_url: 'https://ch4nnels.com/seedboxes/boxone',
+      });
+      // A seedbox price is never an offer price: nothing to sort or compare as USD a month.
+      expect(one.from_usd).toBeNull();
+      expect(one.servers).toBe(0);
+      const byPrice = await (await req('/api/v1/providers?category=seedbox&sort=price')).json();
+      expect(byPrice.providers.map((p) => p.slug)).not.toContain('bittorrented');
+    });
+
+    test('a host the catalogue already had keeps its row, and the category survives its next sync', async () => {
+      const before = (await (await req('/api/v1/providers/testhost')).json()).provider;
+      expect(before.name).toBe('TestHost');
+      expect(before.categories).toEqual(['vps', 'seedbox']);
+      expect(before.seedbox.register_url).toBe('https://ch4nnels.com/seedboxes/testhost-seedbox');
+      await syncOnce({
+        log: () => {},
+        items: (async function* () {
+          yield SEED;
+        })(),
+      });
+      const after = (await (await req('/api/v1/providers/testhost')).json()).provider;
+      expect(after.categories).toEqual(['vps', 'seedbox']);
+      expect(after.seedbox.plans).toBe(3);
+      // And a second read of the register changes nothing.
+      await syncSeedboxes({
+        log: () => {},
+        items: (async function* () {
+          yield REGISTER;
+        })(),
+      });
+      const again = await (await req('/api/v1/providers?category=seedbox')).json();
+      expect(again.total).toBe(2);
+    });
+
+    test('replies that are not about seedboxes are untouched', async () => {
+      for (const path of [
+        '/api/v1/providers',
+        '/api/v1/providers?category=vps',
+        '/api/v1/providers?q=testhost',
+        '/api/v1/search?q=gpu',
+        '/api/v1/search?provider=testhost',
+        '/api/v1/cheapest?min_vcpu=1',
+      ]) {
+        const r = await (await req(path)).json();
+        expect([path, 'featured' in r]).toEqual([path, false]);
+      }
+      const vps = await (await req('/api/v1/providers?category=vps')).json();
+      expect(vps.providers.map((p) => p.slug)).toContain('testhost');
+      expect('seedbox' in vps.providers.find((p) => p.slug === 'other.example' || !p.seedbox)).toBe(
+        false,
+      );
+    });
+
+    test('a seedbox search gets the card and still counts only real rows', async () => {
+      const r = await (await req('/api/v1/search?q=seedbox+in+germany')).json();
+      expect(r.featured[0].slug).toBe('bittorrented');
+      expect(r.total).toBe(0);
+      expect(r.servers).toEqual([]);
+      const p = await (await req('/api/v1/providers?q=seedbox')).json();
+      expect(p.featured[0].slug).toBe('bittorrented');
+      expect(p.providers.map((x) => x.slug)).not.toContain('bittorrented');
+    });
+
+    test('our own page comes from featured.json, by slug or domain', async () => {
+      for (const slug of ['bittorrented', 'bittorrented.com']) {
+        const d = await (await req(`/api/v1/providers/${slug}`)).json();
+        expect(d.provider).toMatchObject({
+          slug: 'bittorrented',
+          name: 'BitTorrented seedbox',
+          ours: true,
+          label: 'Recommended',
+          url: 'https://bittorrented.com/seedboxes',
+          categories: ['seedbox'],
+          from_usd: null,
+        });
+        expect(d.servers).toEqual([]);
+        expect(d.provider.featured.pricing.monthly_usd).toBeNull();
+      }
+    });
+
+    test('the pages: ours first and labelled on seedbox lists, absent everywhere else', async () => {
+      const list = await html('/providers?category=seedbox');
+      expect(list.status).toBe(200);
+      expect(list.text).toContain('Recommended');
+      expect(list.text).toContain('Ours: run by the same team as r4ck');
+      expect(list.text).toContain('href="https://bittorrented.com/seedboxes"');
+      expect(list.text).toContain('$0.008 per GB downloaded');
+      expect(list.text).toContain('Packs: 125 GB for $1, 500 GB for $4, 2,000 GB for $16.');
+      expect(list.text).toContain('3 seedbox plans · from €4.30/mo');
+      expect(list.text).not.toMatch(/\$(1|4|16)\s*(\/\s*mo|a month|per month)/);
+      // The card is above the grid, so it is the first thing in the list.
+      expect(list.text.indexOf('data-featured="bittorrented"')).toBeGreaterThan(0);
+      expect(list.text.indexOf('data-featured="bittorrented"')).toBeLessThan(
+        list.text.indexOf('class="provider-card"'),
+      );
+      expect((list.text.match(/data-featured=/g) ?? []).length).toBe(1);
+
+      const search = await html('/servers?q=seedbox');
+      expect(search.status).toBe(200);
+      expect(search.text).toContain('data-featured="bittorrented"');
+      expect(search.text).toContain('href="/providers?category=seedbox"');
+
+      for (const path of [
+        '/',
+        '/servers?q=gpu',
+        '/providers',
+        '/providers?category=vps',
+        '/deals',
+      ]) {
+        const page = await html(path);
+        expect([path, page.status]).toEqual([path, 200]);
+        expect([path, /bittorrented/i.test(page.text)]).toEqual([path, false]);
+      }
+
+      const ours = await html('/providers/bittorrented');
+      expect(ours.status).toBe(200);
+      expect(ours.text).toContain('Ours: run by the same team as r4ck');
+      expect(ours.text).toContain('href="https://bittorrented.com/seedboxes"');
+      expect(ours.text).toContain('href="https://bittorrented.com/seedboxes?tab=create"');
+      expect(ours.text).toContain('Needs a BitTorrented account with an active plan.');
+
+      const third = await html('/providers/boxone');
+      expect(third.status).toBe(200);
+      expect(third.text).toContain('href="https://ch4nnels.com/seedboxes/boxone"');
+      expect(third.text).not.toContain('Recommended');
+
+      const short = await html('/seedboxes');
+      expect([short.status, short.location]).toEqual([302, '/providers?category=seedbox']);
+    });
+
+    test('llms.txt and skill.md name it as ours', async () => {
+      const llms = (await html('/llms.txt')).text;
+      expect(llms).toContain('## Seedboxes');
+      expect(llms).toContain(
+        '- BitTorrented seedbox (Recommended. Ours: run by the same team as r4ck.): https://bittorrented.com/seedboxes.',
+      );
+      expect(llms).toContain('A pack is paid once: it is not a monthly price.');
+      const section = llms.slice(
+        llms.indexOf('## Seedboxes'),
+        llms.indexOf('## Access and pricing'),
+      );
+      expect(section.length).toBeGreaterThan(200);
+      expect(section).not.toContain('—');
+      const sitemap = (await html('/sitemap.xml')).text;
+      expect(sitemap).toContain('/providers/bittorrented</loc><lastmod>2026-12-30</lastmod>');
+      expect(sitemap).toContain('/providers/boxone</loc>');
+      const skill = (await html('/skill.md')).text;
+      expect(skill).toContain('BitTorrented seedbox, https://bittorrented.com/seedboxes');
+      expect(skill).toContain('run by the same team as r4ck');
+    });
+
+    test('the MCP tools return the same', async () => {
+      const call = async (name, args) =>
+        (
+          await (
+            await app.request('/mcp', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.22' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: { name, arguments: args },
+              }),
+            })
+          ).json()
+        ).result.structuredContent;
+      const list = await call('list_providers', { category: ['seedbox'] });
+      expect(list.total).toBe(2);
+      expect(list.featured[0]).toMatchObject({ slug: 'bittorrented', ours: true });
+      expect((await call('search_servers', { q: 'seedbox' })).featured[0].ours).toBe(true);
+      expect('featured' in (await call('search_servers', { q: '2 vcpu 4gb' }))).toBe(false);
+      expect((await call('get_provider', { slug: 'bittorrented' })).provider.ours).toBe(true);
     });
   });
 

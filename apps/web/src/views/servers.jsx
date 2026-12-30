@@ -7,6 +7,7 @@ import {
   Automation,
   Chips,
   FacetRail,
+  Featured,
   flag,
   KindBadge,
   Outbound,
@@ -89,11 +90,23 @@ export function Servers({ user, result, page, params }) {
             </form>
           </header>
           <Chips chips={chips} filters={query} />
+          <Featured items={result.featured} />
           {servers.length === 0 ? (
             <div class="empty">
-              <p>
-                Nothing matches every filter. Loosen one, or <a href="/servers">start over</a>.
-              </p>
+              {result.featured?.length ? (
+                <p>
+                  No server offer matches. r4ck indexes servers, not {result.featured[0].category}{' '}
+                  plans: see the{' '}
+                  <a href={`/providers?category=${result.featured[0].category}`}>
+                    {result.featured[0].category} providers
+                  </a>
+                  , or <a href="/servers">start over</a>.
+                </p>
+              ) : (
+                <p>
+                  Nothing matches every filter. Loosen one, or <a href="/servers">start over</a>.
+                </p>
+              )}
             </div>
           ) : (
             <div class="unit-list">

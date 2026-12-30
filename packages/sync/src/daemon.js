@@ -2,7 +2,7 @@ import { createDaemon, pgStore } from '@profullstack/scraper-daemon';
 import { config } from '@r4ck/config';
 import { sql } from '@r4ck/db';
 import * as cat from '@r4ck/db/catalog';
-import { refreshRates, seedIfEmpty, syncTick } from './index.js';
+import { refreshRates, seedIfEmpty, syncSeedboxes, syncTick } from './index.js';
 
 /**
  * The updater daemon (@profullstack/scraper-daemon, the same package search.peptides,
@@ -10,6 +10,8 @@ import { refreshRates, seedIfEmpty, syncTick } from './index.js';
  *
  *   nichedb-mirror   the hosting collection, every SYNC_MINUTES: recent page + the
  *                    resumable daily walk (syncTick, unchanged, now on the daemon)
+ *   seedbox-register seedbox providers (NicheDB collection `seedboxes`, the ch4nnels.com
+ *                    register), every SEEDBOX_SYNC_HOURS: provider rows only, category `seedbox`
  *   fx               exchange rates, daily
  *   openserver-probe every provider's domain, weekly: does it publish
  *                    /.well-known/openserver.json (machine-readable plans)? The ones
@@ -65,6 +67,14 @@ export function buildDaemon({ log = console.log, onChanges = null } = {}) {
         onChanges,
       });
     },
+  });
+
+  daemon.job({
+    name: 'seedbox-register',
+    every: `${Math.max(1, config.nichedb.seedboxHours)}h`,
+    timeout: 10 * 60_000,
+    staleAfter: '3d',
+    run: (ctx) => syncSeedboxes({ log: ctx.log }),
   });
 
   daemon.job({

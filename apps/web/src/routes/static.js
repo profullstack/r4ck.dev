@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { PROFILE_ENHANCE_SCRIPT } from '@profullstack/profile';
 import { config } from '@r4ck/config';
+import { FEATURED } from '@r4ck/core/featured';
 import { sql } from '@r4ck/db';
 import { assetVersion, PUBLIC } from '../lib/assets.js';
 import { gateway } from '../lib/gate.js';
@@ -151,6 +152,11 @@ export function registerStatic(app) {
         '/privacy',
         '/terms',
       ].map((p) => ({ loc: `${config.siteUrl}${p}` })),
+      // Our own products have a provider page and no row (featured.json).
+      ...FEATURED.map((e) => ({
+        loc: `${config.siteUrl}/providers/${e.slug}`,
+        lastmod: e.checked,
+      })),
       ...providers.map((p) => ({
         loc: `${config.siteUrl}/providers/${p.slug}`,
         lastmod: p.updated_at,
