@@ -10,6 +10,7 @@
     "./fx": "./src/fx.js",
     "./normalize": "./src/normalize.js",
     "./countries": "./src/countries.js",
-    "./facets": "./src/facets.js"
+    "./facets": "./src/facets.js",
+    "./featured": "./src/featured.js"
   }
 }

@@ -2,8 +2,17 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '@r4ck/config';
+import { featuredBySlug } from '@r4ck/core/featured';
 import { DEFAULT_RATES, fetchRates } from '@r4ck/core/fx';
-import { itemToDeal, itemToProvider, itemToServer, providerFromServer } from '@r4ck/core/normalize';
+import {
+  isOursItem,
+  itemToDeal,
+  itemToProvider,
+  itemToSeedboxProvider,
+  itemToServer,
+  providerFromServer,
+  SEEDBOX_COLLECTION,
+} from '@r4ck/core/normalize';
 import * as cat from '@r4ck/db/catalog';
 import { nichedbClient } from './nichedb.js';
 
@@ -244,6 +253,81 @@ async function tick({ log, client, budgetMs, walkEveryMs, now, changes }) {
     await save({ walk: { before, seen, startedAt: walk?.startedAt ?? new Date().toISOString() } });
     log(`[sync] walk paused at ${seen} rows, resumes next tick`);
   }
+  return counts;
+}
+
+/**
+ * Seedbox providers: the provider rows of NicheDB's `seedboxes` collection (the
+ * ch4nnels.com register), written into `providers` with the category `seedbox`.
+ *
+ * - Only `provider` rows. A seedbox plan is not a server offer, so no plan of
+ *   that collection becomes a row in `servers`, and a one-off (prepaid) price
+ *   can never be read as a monthly one here.
+ * - Our own product is not taken from the mirror. A row the register marks as
+ *   ours (`data.ours`, tag `ours`), or whose slug or domain is in featured.json,
+ *   is skipped: featured.json in this repository is where it is listed from, so
+ *   it reads the same whether or not the mirror carries it yet.
+ * - A host the hosting catalogue already has keeps its row: it gains the
+ *   category and the register's facts, nothing else is overwritten.
+ */
+export async function applySeedboxItems(items, { counts = seedboxCounts(), log = () => {} } = {}) {
+  for (const item of items) {
+    if (item?.kind !== 'provider') {
+      counts.skipped++;
+      continue;
+    }
+    const p = itemToSeedboxProvider(item);
+    if (isOursItem(item) || featuredBySlug(p.slug) || featuredBySlug(p.domain)) {
+      counts.ours++;
+      continue;
+    }
+    // One row that cannot be written must not stop the other thirty.
+    try {
+      const existing = await cat.providerForSeedbox({ slug: p.slug, domain: p.domain });
+      if (!existing || existing.nichedb_id === p.nichedb_id) {
+        await cat.upsertSeedboxProvider(existing ? { ...p, slug: existing.slug } : p);
+        counts.providers++;
+      } else {
+        await cat.tagSeedboxProvider(existing.slug, p.data.seedbox);
+        counts.tagged++;
+      }
+    } catch (err) {
+      counts.failed++;
+      log(`[seedboxes] ${p.slug} not written: ${err?.message ?? err}`);
+    }
+  }
+  return counts;
+}
+
+const seedboxCounts = () => ({
+  providers: 0,
+  tagged: 0,
+  ours: 0,
+  skipped: 0,
+  failed: 0,
+  pages: 0,
+});
+
+export async function syncSeedboxes({
+  log = console.log,
+  client = nichedbClient(),
+  items = null,
+} = {}) {
+  const started = Date.now();
+  const counts = seedboxCounts();
+  const source = items ?? client.items({ collection: SEEDBOX_COLLECTION, kind: 'provider' });
+  for await (const page of source) {
+    counts.pages++;
+    await applySeedboxItems(page, { counts, log });
+  }
+  await cat.setSyncState('seedboxes', {
+    at: new Date().toISOString(),
+    counts,
+    ms: Date.now() - started,
+  });
+  log(
+    `[seedboxes] done in ${Math.round((Date.now() - started) / 1000)}s: ${JSON.stringify(counts)}`,
+  );
   return counts;
 }
 

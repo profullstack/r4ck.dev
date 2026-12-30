@@ -172,6 +172,71 @@ pre code {
   vertical-align: 0.08em;
   cursor: help;
 }
+/*
+ * Our own product beside a list of results (featured.json). One card, set
+ * apart by an accent edge so it does not read as a row, with the label and
+ * the words that say it is ours ahead of its name.
+ */
+.featured-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+.featured-card {
+  display: grid;
+  gap: 0.75rem 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  border: 1px solid color-mix(in oklch, var(--accent), transparent 55%);
+  border-left: 3px solid var(--accent);
+}
+.featured-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.35rem;
+}
+.badge.recommended {
+  color: var(--accent);
+  border-color: color-mix(in oklch, var(--accent), transparent 60%);
+}
+.ours-mark {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.featured-text {
+  margin: 0.3rem 0;
+  font-size: 0.9rem;
+}
+.featured-main p:last-child {
+  margin-bottom: 0;
+}
+.featured-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.featured-price {
+  font-family: var(--mono);
+  font-weight: 600;
+  margin-right: auto;
+}
+@media (min-width: 52rem) {
+  .featured-card {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .featured-side {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .featured-price {
+    margin-right: 0;
+  }
+}
 .visually-hidden,
 .skip {
   position: absolute;

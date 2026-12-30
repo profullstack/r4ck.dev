@@ -68,4 +68,12 @@ packages/sync   NicheDB client and the mirror loop
 
 Plan rows come from each provider's public catalogue or storefront as NicheDB reads them. Provider descriptions come from the FindHost register, [findhost.app](https://www.findhost.app/), CC BY 4.0. USD figures are estimates from daily ECB rates and are marked as such. Nothing here was scraped from a site that forbids it.
 
+### Seedboxes
+
+`seedbox` is a provider category like `storage` or `vps`: [/providers?category=seedbox](https://r4ck.dev/providers?category=seedbox). Its rows are the provider rows of the [ch4nnels.com seedbox register](https://ch4nnels.com/seedboxes), which NicheDB mirrors as collection `seedboxes`; the `seedbox-register` daemon job reads them every 6 hours (`bun run sync --seedboxes` by hand). Only providers are read. A seedbox plan is not a server offer, so none becomes a row in the search, and each provider carries the register's cheapest monthly price as `seedbox.from_eur_monthly`, never a one-off price.
+
+### Our own products: `featured.json`
+
+Products run by the same team as r4ck are listed in [`featured.json`](featured.json) at the repository root, not in the database (the catalogue is a mirror and a sync rewrites it). An entry is shown as one card, labelled "Recommended" and "Ours: run by the same team as r4ck", above the results of a search or a provider list that asks for what it sells, and returned as `featured` (with `ours: true`) by the API and the MCP tools. It is never a row among the results, is not ranked and changes no count. Every entry must say `ours: true`; the loader refuses one that does not.
+
 MIT. Made by [Profullstack](https://profullstack.com).

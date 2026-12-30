@@ -151,6 +151,8 @@ export function registerPages(app) {
     if (wantsJson(c)) return c.json(r);
     return c.html(await render(<Providers user={c.get('user')} result={r} params={params} />));
   });
+  // Seedboxes are a provider category, not a kind of server: one address for it.
+  app.get('/seedboxes', (c) => c.redirect('/providers?category=seedbox', 302));
   app.get('/providers/:slug', async (c) => {
     const d = await svc.provider(c.req.param('slug'));
     if (wantsJson(c)) return c.json(d);

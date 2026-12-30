@@ -4,6 +4,7 @@ import { Layout } from './Layout.jsx';
 import {
   AgentPanel,
   Automation,
+  Featured,
   flag,
   initials,
   Outbound,
@@ -20,7 +21,7 @@ const csv = (v) =>
     .filter(Boolean);
 
 export function Providers({ user, result, params }) {
-  const { providers, facets, total } = result;
+  const { providers, facets, total, featured } = result;
   const has = csv(params.has);
   const category = csv(params.category);
   const country = csv(params.country).map((c) => c.toUpperCase());
@@ -132,7 +133,7 @@ export function Providers({ user, result, params }) {
               <h1 class="results-title">{total} providers</h1>
               <p class="muted small">
                 Register rows from FindHost (CC BY 4.0) plus every storefront the index reads plans
-                from.
+                from. Seedbox providers are from the ch4nnels.com register.
               </p>
             </div>
             <form class="sort-form" method="get" action="/providers" data-autosubmit>
@@ -162,6 +163,7 @@ export function Providers({ user, result, params }) {
               </button>
             </form>
           </header>
+          <Featured items={featured} />
           <div class="provider-grid">
             {withAds(providers, (p) => (
               <ProviderCard p={p} />
@@ -197,8 +199,137 @@ export function Providers({ user, result, params }) {
   );
 }
 
+/** The register page for a seedbox provider: where its plans and prices are. */
+const registerHost = (url) => String(url ?? '').replace(/^https:\/\//, '');
+
+/**
+ * Our own product's page (featured.json). It has no offer rows and says why,
+ * and it says whose it is before anything else.
+ */
+function OursProvider({ user, p }) {
+  const f = p.featured;
+  const agent = {
+    url: `${config.siteUrl}/api/v1/providers/${p.slug}`,
+    curl: `curl -s '${config.siteUrl}/api/v1/providers/${p.slug}'`,
+    cli: `r4ck provider ${p.slug}`,
+    mcpJson: JSON.stringify(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'get_provider', arguments: { slug: p.slug } },
+      },
+      null,
+      2,
+    ),
+  };
+  const facts = [
+    ['Category', p.categories.join(', ')],
+    ['Price', f.text.price ?? '·'],
+    ['Billing', f.pricing?.model === 'prepaid' ? 'Prepaid, paid once. No monthly plan.' : '·'],
+    ['Payment', f.payment ?? '·'],
+    [
+      'Hosts',
+      f.locations.length
+        ? f.locations.map((l) => `${flag(l.country.code)} ${l.city ?? l.country.name}`).join(', ')
+        : '·',
+    ],
+    ['Facts read', f.checked],
+  ];
+  return (
+    <Layout
+      user={user}
+      path={`/providers/${p.slug}`}
+      title={p.name}
+      description={`${p.summary} ${f.disclosure}.`}
+    >
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="/providers">Providers</a> ›{' '}
+        <a href={`/providers?category=${f.category}`}>{f.category}</a>
+      </nav>
+      <header class="detail-hero">
+        <div class="provider-hero">
+          <span class="provider-mark big" aria-hidden="true">
+            {initials(p.name)}
+          </span>
+          <div>
+            <p class="featured-marks">
+              <span class="badge recommended">{f.label}</span>
+              <span class="ours-mark">{f.disclosure}</span>
+            </p>
+            <h1>{p.name}</h1>
+            <p class="muted">{p.summary}</p>
+            <p class="links">
+              <a href={p.url} rel="noopener" target="_blank">
+                {registerHost(p.url)} ↗
+              </a>
+            </p>
+          </div>
+        </div>
+      </header>
+      <div class="detail-grid">
+        <section class="panel">
+          <h2>Facts</h2>
+          <dl class="spec-grid">
+            {facts.map(([k, v]) => (
+              <div class="spec-tile">
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {f.requires ? <p class="muted small">{f.requires}</p> : null}
+        </section>
+        <section class="panel">
+          <h2>Prepaid packs</h2>
+          {f.pricing?.packs.length ? (
+            <ul class="feature-list">
+              {f.pricing.packs.map((k) => (
+                <li>
+                  <strong>{k.gb.toLocaleString('en-US')} GB</strong> for ${k.price}, paid once
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {f.also.length ? (
+            <>
+              <h2>Also on the same page</h2>
+              <ul class="feature-list">
+                {f.also.map((a) => (
+                  <li>
+                    {a.url ? (
+                      <a href={a.url} rel="noopener" target="_blank">
+                        {a.text}
+                      </a>
+                    ) : (
+                      a.text
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </section>
+      </div>
+      <section class="section">
+        <div class="empty">
+          <p>
+            No offer rows, on purpose. r4ck lists server offers by their monthly price, and a
+            prepaid pack has none, so this is never ranked against the{' '}
+            <a href={`/providers?category=${f.category}`}>other {f.category} providers</a>. It is
+            shown as one labelled card because it is ours.
+          </p>
+        </div>
+      </section>
+      <AgentPanel agent={agent} title="This provider as data" />
+    </Layout>
+  );
+}
+
 export function Provider({ user, detail }) {
   const { provider: p, servers } = detail;
+  if (p.ours) return <OursProvider user={user} p={p} />;
+  const sb = p.seedbox ?? null;
   const agent = {
     url: `${config.siteUrl}/api/v1/providers/${p.slug}`,
     curl: `curl -s '${config.siteUrl}/api/v1/providers/${p.slug}'`,
@@ -226,6 +357,18 @@ export function Provider({ user, detail }) {
     ['Green hosting', p.green ? 'yes' : '·'],
     ['Offers indexed', p.servers ?? servers.length],
     ['From', p.from_usd ? `${fmtMoney(p.from_usd)}/mo` : '·'],
+    ...(sb
+      ? [
+          ['Seedbox plans', sb.plans ? `${sb.plans} in the register` : '·'],
+          [
+            'Seedbox plans from',
+            sb.from_eur_monthly ? `${fmtMoney(sb.from_eur_monthly, 'EUR')}/mo` : '·',
+          ],
+          ['Payment', sb.payments.length ? sb.payments.join(', ') : '·'],
+          ['Apps', sb.apps.length ? sb.apps.join(', ') : '·'],
+          ['Register read', sb.checked_at ?? '·'],
+        ]
+      : []),
   ];
   return (
     <Layout
@@ -331,6 +474,22 @@ export function Provider({ user, detail }) {
             {servers.map((s) => (
               <Unit s={s} />
             ))}
+          </div>
+        ) : sb ? (
+          <div class="empty">
+            <p>
+              No offer rows: r4ck indexes servers, not seedbox plans.
+              {sb.register_url ? (
+                <>
+                  {' '}
+                  Plans and prices are in the seedbox register at{' '}
+                  <a href={sb.register_url} rel="noopener">
+                    {registerHost(sb.register_url)}
+                  </a>{' '}
+                  (run by the same team as r4ck).
+                </>
+              ) : null}
+            </p>
           </div>
         ) : (
           <div class="empty">

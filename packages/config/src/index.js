@@ -85,6 +85,8 @@ export const config = Object.freeze({
     collection: 'hosting',
     syncMinutes: num(env.SYNC_MINUTES, 15),
     walkHours: num(env.SYNC_WALK_HOURS, 24),
+    // The seedbox register (collection `seedboxes`) re-runs every 6 hours upstream.
+    seedboxHours: num(env.SEEDBOX_SYNC_HOURS, 6),
     budgetMs: num(env.SYNC_BUDGET_MS, 8 * 60_000),
     syncOnBoot: bool(env.SYNC_ON_BOOT, true),
     timeoutMs: num(env.NICHEDB_TIMEOUT_MS, 300_000),

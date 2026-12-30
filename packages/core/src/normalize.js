@@ -180,6 +180,87 @@ export function itemToProvider(item) {
   };
 }
 
+/**
+ * Seedbox providers. They are not in the hosting collection: they come from the
+ * ch4nnels.com seedbox register, which NicheDB mirrors as collection `seedboxes`
+ * (source `ch4nnels-seedboxes`, kinds provider and plan). Only the provider rows
+ * are read here, into the same `providers` table with the category `seedbox`.
+ * Its plans are not server offers and never become rows in `servers`.
+ */
+export const SEEDBOX_COLLECTION = 'seedboxes';
+export const SEEDBOX_CATEGORY = 'seedbox';
+
+/**
+ * A row the register marks as our own product (`data.ours`, tag `ours`). Those
+ * are listed from featured.json in this repository, never from the mirror.
+ */
+export const isOursItem = (item) =>
+  item?.data?.ours === true || (Array.isArray(item?.tags) && item.tags.includes('ours'));
+
+const codes = (v) =>
+  (Array.isArray(v) ? v : [v])
+    .map((c) => String(c ?? '').toUpperCase())
+    .filter((c) => /^[A-Z]{2}$/.test(c));
+const strings = (v) => (Array.isArray(v) ? v : []).map((x) => String(x ?? '')).filter(Boolean);
+/** A link is only kept if it is one: http(s), nothing a page could run. */
+const link = (v) => {
+  try {
+    return ['http:', 'https:'].includes(new URL(String(v)).protocol) ? String(v) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** A provider row of the seedbox register. */
+export function itemToSeedboxProvider(item) {
+  const d = item.data ?? {};
+  const web = link(d.website);
+  const domain = web ? domainOf(web) : null;
+  const from = num(d.fromEurMonthly);
+  return {
+    slug: String(d.slug ?? domain ?? item.id).toLowerCase(),
+    nichedb_id: Number(item.id),
+    name: str(item.title) ?? str(d.slug) ?? domain ?? 'Untitled',
+    domain,
+    url: web ?? (domain ? `https://${domain}/` : null),
+    summary: str(item.summary),
+    image_url: str(item.image_url),
+    country: codes(d.hq)[0] ?? null,
+    regions: codes(d.locations),
+    categories: [SEEDBOX_CATEGORY],
+    features: strings(d.features),
+    runtimes: [],
+    automation: [],
+    ownership: null,
+    // FindHost's size bucket (xs, sm, md, lg). The register's own from-price is
+    // euros a month and lives under data.seedbox, as what it is.
+    price_from: null,
+    green: false,
+    api_docs: null,
+    cli: null,
+    status_url: null,
+    github: null,
+    terraform: null,
+    attribution: str(d.credit) ?? 'ch4nnels.com seedbox register',
+    data: {
+      source: str(item.source),
+      seedbox: {
+        register_url: link(item.url),
+        pricing_url: link(d.pricingUrl),
+        plans: int(d.plans) ?? 0,
+        // The cheapest MONTHLY plan, in euros. A register that has only one-off
+        // or unread prices for a provider sends null, and null it stays.
+        from_eur_monthly: from !== null && from > 0 ? round(from, 2) : null,
+        apps: strings(d.apps),
+        payments: strings(d.payments),
+        status: str(d.status),
+        checked_at: str(d.checkedAt),
+      },
+    },
+    updated_at: item.updated_at ?? null,
+  };
+}
+
 /** A provider row invented for a storefront host the register does not know. */
 export function providerFromServer(server) {
   return {

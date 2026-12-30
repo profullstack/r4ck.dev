@@ -70,6 +70,55 @@ export function withAds(items, render, adProps = {}) {
   );
 }
 
+/**
+ * Our own product, recommended beside a list (featured.json). One card, above
+ * the rows and never among them, and it says whose it is in words: a reader is
+ * entitled to know a recommendation is the house's own. Not an ad and not an
+ * affiliate link, so it carries neither mark. `price` is what is charged, in
+ * its own unit; there is no /mo here because a prepaid pack has none.
+ */
+export function Featured({ items }) {
+  if (!items?.length) return null;
+  return (
+    <div class="featured-list">
+      {items.map((f) => (
+        <article
+          class="featured-card"
+          data-featured={f.slug}
+          aria-label={`${f.label}: ${f.name}. ${f.disclosure}.`}
+        >
+          <div class="featured-main">
+            <p class="featured-marks">
+              <span class="badge recommended">{f.label}</span>
+              <span class="ours-mark">{f.disclosure}</span>
+            </p>
+            <a class="unit-name" href={`/providers/${f.slug}`}>
+              {f.name}
+            </a>
+            <p class="featured-text">
+              {[f.summary, f.text.packs, f.payment, f.text.hosts].filter(Boolean).join(' ')}
+            </p>
+            {f.requires ? <p class="muted small">{f.requires}</p> : null}
+          </div>
+          <div class="featured-side">
+            {f.text.price ? (
+              <span class="featured-price" title="Prepaid, paid once. Not a monthly price.">
+                {f.text.price}
+              </span>
+            ) : null}
+            <a class="button small primary" href={f.url} rel="noopener" target="_blank">
+              {f.url.replace(/^https:\/\//, '')} ↗
+            </a>
+            <a class="button small ghost" href={`/providers/${f.slug}`}>
+              Details
+            </a>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
 export function AffiliateMark() {
   return (
     <span
@@ -443,8 +492,16 @@ export function ProviderCard({ p }) {
       <div class="provider-card-foot">
         <Automation list={p.automation} />
         <span class="muted small">
-          {p.servers ? `${p.servers} offers` : 'No plans indexed yet'}
-          {p.from_usd ? ` · from ${fmtMoney(p.from_usd)}/mo` : ''}
+          {p.servers
+            ? `${p.servers} offers`
+            : p.seedbox?.plans
+              ? `${p.seedbox.plans} seedbox plans`
+              : 'No plans indexed yet'}
+          {p.from_usd
+            ? ` · from ${fmtMoney(p.from_usd)}/mo`
+            : p.seedbox?.from_eur_monthly
+              ? ` · from ${fmtMoney(p.seedbox.from_eur_monthly, 'EUR')}/mo`
+              : ''}
         </span>
       </div>
     </a>

@@ -1,12 +1,17 @@
 import { close } from '@r4ck/db';
 import { migrate } from '@r4ck/db/migrate';
-import { refreshRates, seedIfEmpty, snapshotItems, syncOnce } from './index.js';
+import { refreshRates, seedIfEmpty, snapshotItems, syncOnce, syncSeedboxes } from './index.js';
 
-/** `bun run sync [--full] [--file snapshot.json]` */
+/** `bun run sync [--full] [--file snapshot.json]`, or `bun run sync --seedboxes` for the seedbox providers alone. */
 const args = process.argv.slice(2);
 const full = args.includes('--full');
 const fileAt = args.indexOf('--file');
 await migrate();
+if (args.includes('--seedboxes')) {
+  await syncSeedboxes();
+  await close();
+  process.exit(0);
+}
 if (args.includes('--rates')) await refreshRates();
 let items = null;
 if (args.includes('--snapshot')) items = await snapshotItems();

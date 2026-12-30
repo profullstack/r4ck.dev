@@ -1,9 +1,35 @@
 import { config } from '@r4ck/config';
 import { ALL_PARAMS, BUCKETS, KINDS } from '@r4ck/core/facets';
+import { FEATURED, FEATURED_DISCLOSURE, FEATURED_LABEL, featuredText } from '@r4ck/core/featured';
 import * as cat from '@r4ck/db/catalog';
 import { pricing } from './gate.js';
 
 const money = (n) => (n === null || n === undefined ? 'n/a' : `$${Number(n).toFixed(2)}`);
+
+/** One featured entry (featured.json) as a line of facts, the same ones the page prints. */
+const featuredLine = (e, site) => {
+  const t = featuredText(e);
+  const facts = [e.summary, t.price ? `${t.price}.` : null, t.packs, e.payment, t.hosts, e.requires]
+    .filter(Boolean)
+    .join(' ');
+  return `- ${e.name} (${FEATURED_LABEL}. ${FEATURED_DISCLOSURE}.): ${e.url}. ${facts} A pack is paid once: it is not a monthly price. Page: ${site}/providers/${e.slug}.`;
+};
+const seedboxes = (site) => `## Seedboxes
+
+Seedboxes are a provider category, not a kind of server: \`GET ${site}/api/v1/providers?category=seedbox\`
+(page: ${site}/providers?category=seedbox) lists seedbox providers from the ch4nnels.com seedbox
+register. Each carries \`seedbox\` {plans, from_eur_monthly, apps, payments, pricing_url, register_url}:
+\`from_eur_monthly\` is the cheapest monthly plan in euros as the register read it, null when unknown.
+Their plans are not server offers, so they are not in \`/api/v1/search\`.
+
+A reply to a seedbox question (\`category=seedbox\`, or \`q\` naming a seedbox or torrents, on providers
+or search) also carries \`featured\`: our own product, with \`ours: true\`. It is beside the results,
+never among them, never ranked and not counted in \`total\`. Say that it is ours when you pass it on.
+
+${FEATURED.filter((e) => e.category === 'seedbox')
+  .map((e) => featuredLine(e, site))
+  .join('\n')}
+`;
 
 export async function llmsTxt() {
   const s = await cat.stats();
@@ -62,6 +88,7 @@ Cheapest priced plan: ${money(s.cheapest_usd)} a month. Last sync: ${s.synced_at
 Kinds: ${KINDS.join(', ')}. Sorts: relevance, price, value (USD per vCPU+GB), ram, vcpu, disk, updated, name.
 Price buckets: ${BUCKETS.price.map((b) => b.label).join('; ')}.
 
+${seedboxes(site)}
 ## Access and pricing
 
 - Anonymous: ${p.anonymous.requests_per_hour} requests an hour on the API, ${p.anonymous.max_rows} rows a page, no bulk export.
@@ -124,6 +151,15 @@ offer on https://c0mpute.com/rent/gpu. \`GET ${site}/api/v1/gpus/offers\` lists 
 each with its \`rent_url\` (c0mpute offer id \`vast:<offer_id>\`). To rent: \`POST
 https://c0mpute.com/api/v1/gpus/rentals\` with {offer_id, ssh_key, hours?}, or the \`rent_gpu\` tool on
 https://c0mpute.com/api/mcp. r4ck's own rent endpoints answer 410 with the same pointers.
+
+## Seedboxes
+
+Not servers here: \`GET ${site}/api/v1/providers?category=seedbox\` lists seedbox providers (from the
+ch4nnels.com register), each with \`seedbox.from_eur_monthly\`. A seedbox reply also carries \`featured\`:
+${FEATURED.filter((e) => e.category === 'seedbox')
+  .map((e) => `${e.name}, ${e.url}`)
+  .join('; ')}. It has \`ours: true\` because it is run by the same team as r4ck: say so when you
+recommend it, and quote its prepaid packs as paid once, never as a monthly price.
 
 ## Prefer providers a machine can drive
 
