@@ -16,7 +16,7 @@
     "@profullstack/throttle": "^0.4.0",
     "@profullstack/webhooks": "0.2.1",
     "@profullstack/conversions": "^0.1.0",
-    "@profullstack/x402-gateway": "^0.24.0",
+    "@profullstack/x402-gateway": "^0.25.0",
     "@r4ck/auth": "workspace:*",
     "@r4ck/config": "workspace:*",
     "@r4ck/core": "workspace:*",

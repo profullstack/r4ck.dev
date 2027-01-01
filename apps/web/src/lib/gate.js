@@ -49,6 +49,11 @@ export const gateway = createGateway({
   contact: config.x402.contact,
   openPaths: OPEN_PATHS,
   chargeSpoofedBrowsers: false,
+  // A browser from a data centre pays (x402-gateway 0.25); verified search
+  // crawlers are checked by address first and read free.
+  chargeHosting: true,
+  // Our own NicheDB crawler, by name AND address (dev2 docker, loopback, dev2).
+  trustedCrawlers: [{ userAgent: 'niche-db/', cidrs: ['172.16.0.0/12', '127.0.0.0/8', '23.95.228.174/32'] }],
   // /crawl in the site's own shell instead of the gateway's bare page.
   page: renderCrawl,
   benefits: [
