@@ -3,6 +3,7 @@ import { createGateway, mintPass } from '@profullstack/x402-gateway';
 import { config } from '@r4ck/config';
 import * as accounts from '@r4ck/db/accounts';
 import { renderCrawl } from '../views/crawl.jsx';
+import { reporter } from './conversions.js';
 import { Denied } from './http.js';
 
 /**
@@ -59,9 +60,20 @@ export const gateway = createGateway({
   // 0.18.3): it spares a signed-in reader's odd browser string, but GPTBot with a
   // made-up cookie is still charged. It used to be `exempt`, which let it read free.
   sessionCookie: config.session.cookie,
-  onSale: (sale) =>
-    accounts.recordCrawlSale(sale).catch((err) => console.error('[x402] sale not recorded', err)),
+  botQuota: config.x402.botQuota || false,
+  onSale: (sale) => Promise.all([recordSale(sale), reporter?.onSale(sale)]),
+  onEvent: (event) => {
+    reporter?.onEvent(event);
+    // Its first settlement answer was lost, so onSale never ran for it. One row per ref.
+    if (event.type === 'recovered') return recordSale(event.sale);
+  },
 });
+
+function recordSale(sale) {
+  return accounts
+    .recordCrawlSale(sale)
+    .catch((err) => console.error('[x402] sale not recorded', err));
+}
 
 const store = memoryStore();
 export const throttle = createThrottle({
