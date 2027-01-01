@@ -45,6 +45,7 @@
       "dependencies": {
         "@profullstack/affiliates": "0.3.0",
         "@profullstack/coinpay-onboard": "0.4.0",
+        "@profullstack/conversions": "^0.1.0",
         "@profullstack/cross-promo": "0.2.1",
         "@profullstack/emailer": "^1.0.3",
         "@profullstack/footer": "latest",
@@ -53,7 +54,7 @@
         "@profullstack/redeem-credits": "0.2.0",
         "@profullstack/throttle": "^0.4.0",
         "@profullstack/webhooks": "0.2.1",
-        "@profullstack/x402-gateway": "^0.20.0",
+        "@profullstack/x402-gateway": "^0.24.0",
         "@r4ck/auth": "workspace:*",
         "@r4ck/config": "workspace:*",
         "@r4ck/core": "workspace:*",
@@ -215,6 +216,8 @@
 
     "@profullstack/coinpay-onboard": ["@profullstack/coinpay-onboard@0.4.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.32.2", "zod": "^4.6.7" }, "bin": { "coinpay-onboard": "bin/coinpay-onboard" } }, "sha512-L2P0fxNswZnXt1tvo6t19L/RrJN204vrWnIEY65QI+zriZN7JJPY4Ap6Nv8MLkyA5wDvY88s0+Dgjf9Myw/tUA=="],
 
+    "@profullstack/conversions": ["@profullstack/conversions@0.1.0", "", {}, "sha512-aFlAS/Nb+AlwPBpzRa0voMSBGvCCg8DeQktipuD8HMTlH1yQSsrRLT4ekFrkKrbIDzczkEhWh0SqCYcA+15oWA=="],
+
     "@profullstack/cross-promo": ["@profullstack/cross-promo@0.2.1", "", { "bin": { "cross-promo": "bin/cross-promo.js" } }, "sha512-gFjNB/Qp3ErFqGmddo53wnbSy4A0oB5TCREZQjFonAuC+TPMIMlesXsdvIm5L0Y63ZhvkhBKiUtK6BgxAp69ag=="],
 
     "@profullstack/emailer": ["@profullstack/emailer@1.0.3", "", {}, "sha512-VyAtCcfnSI6LOwJvWogCr3ZNmEsaZw+iuWrqnosLsdcKsbRyCrCmXigMNZJZEjlgYlR+lK//PwNPG+xtCFvWAw=="],
@@ -243,7 +246,7 @@
 
     "@profullstack/x402-client": ["@profullstack/x402-client@0.4.1", "", { "dependencies": { "@noble/curves": "^2.4.0", "@noble/hashes": "^2.4.0", "@profullstack/sealed-secrets": "^0.1.0" }, "bin": { "x402": "bin/x402.js" } }, "sha512-ArtNLlFtI3pspfes8v4eUVrdcZg2YACJIFvagpgr7awxivrpQsGPlcdtDpMhXV5Qkj2zrafM/wSIuzrhHV9aZA=="],
 
-    "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.20.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA=="],
+    "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.24.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-ftOUsk6lWK/LNCtGc4vYjjlyTcfWIuctHD+RhBCYRGH+dMB8Ac1U4DuIk1Ql7XG8stEe3lrl8w/+BzI4OZ6SBw=="],
 
     "@r4ck/auth": ["@r4ck/auth@workspace:packages/auth"],
 

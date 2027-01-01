@@ -116,6 +116,15 @@ export const config = Object.freeze({
     passMinutes: num(env.CRAWL_PASS_MINUTES, 1440),
     maxDays: num(env.CRAWL_MAX_DAYS, 30),
     contact: env.CRAWL_CONTACT ?? 'mailto:hello@profullstack.com',
+    // Free requests a minute, per address, for declared training crawlers before the
+    // 402. 0 (the default) charges them from the first page, as before.
+    botQuota: num(env.CRAWL_BOT_QUOTA, 0),
+  },
+  /** CrawlProof's Machine sales report. Off until the secret is set. */
+  conversions: {
+    gatewayId: env.CONVERSIONS_GATEWAY_ID ?? 'r4ck.dev',
+    secret: env.CONVERSIONS_GATEWAY_SECRET ?? '',
+    baseUrl: env.CRAWLPROOF_API_URL ?? 'https://crawlproof.com',
   },
   /**
    * Credit codes (@profullstack/redeem-credits) and invites (@profullstack/affiliates).
