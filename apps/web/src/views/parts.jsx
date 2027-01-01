@@ -62,8 +62,12 @@ export function AdFrame({ as: Tag = 'div', class: cls = '', deferred = false }) 
   );
 }
 
-/** Rows with one low-profile in-feed ad after the tenth, the page's only unit (see adSlots). */
-export function withAds(items, render, adProps = {}) {
+/**
+ * Rows with one low-profile in-feed ad after the tenth, the page's only unit (see adSlots).
+ * `hidden` is a reader with a live pass: paying members see no ads.
+ */
+export function withAds(items, render, { hidden = false, ...adProps } = {}) {
+  if (hidden) return items.map((item) => render(item));
   const after = new Set(adSlots(items.length, { max: 1 }));
   return items.flatMap((item, i) =>
     after.has(i) ? [render(item), <AdFrame {...adProps} />] : [render(item)],

@@ -74,6 +74,16 @@ export async function settingsPage(c, extra = {}) {
   );
 }
 
+/**
+ * The list pages differ per account (a pass holder sees no ad), so a signed-in
+ * or pass-holding reader's copy is never stored by a shared cache.
+ */
+function adFreeFor(c, access) {
+  const adFree = access.plan === 'pass';
+  if (adFree || c.get('user')) c.header('cache-control', 'private, no-cache');
+  return adFree;
+}
+
 const raw = (c) => {
   const out = {};
   for (const [k, v] of new URL(c.req.url).searchParams)
@@ -119,7 +129,15 @@ export function registerPages(app) {
     const r = await svc.runSearch({ ...params, limit, offset: (page - 1) * limit }, { access });
     if (wantsJson(c)) return c.json(r);
     return c.html(
-      await render(<Servers user={c.get('user')} result={r} page={page} params={params} />),
+      await render(
+        <Servers
+          user={c.get('user')}
+          result={r}
+          page={page}
+          params={params}
+          adFree={adFreeFor(c, access)}
+        />,
+      ),
     );
   });
   app.get('/servers.json', (c) => c.redirect(`/api/v1/search${new URL(c.req.url).search}`, 302));
@@ -143,13 +161,18 @@ export function registerPages(app) {
 
   app.get('/providers', async (c) => {
     const params = raw(c);
-    if ((await accessFor(c)).plan === 'anon') {
+    const access = await accessFor(c);
+    if (access.plan === 'anon') {
       const reason = bulkProviderReason(params);
       if (reason) return bulkFilterRefusal(c, reason);
     }
     const r = await svc.providers({ ...params, limit: 500 });
     if (wantsJson(c)) return c.json(r);
-    return c.html(await render(<Providers user={c.get('user')} result={r} params={params} />));
+    return c.html(
+      await render(
+        <Providers user={c.get('user')} result={r} params={params} adFree={adFreeFor(c, access)} />,
+      ),
+    );
   });
   // Seedboxes are a provider category, not a kind of server: one address for it.
   app.get('/seedboxes', (c) => c.redirect('/providers?category=seedbox', 302));
@@ -163,7 +186,8 @@ export function registerPages(app) {
   app.get('/deals', async (c) => {
     const d = await svc.deals({ limit: 100 });
     if (wantsJson(c)) return c.json(d);
-    return c.html(await render(<Deals user={c.get('user')} deals={d.deals} />));
+    const adFree = adFreeFor(c, await accessFor(c));
+    return c.html(await render(<Deals user={c.get('user')} deals={d.deals} adFree={adFree} />));
   });
 
   app.get('/pricing', async (c) => c.html(await render(<Pricing user={c.get('user')} />)));

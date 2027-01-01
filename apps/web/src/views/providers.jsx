@@ -20,7 +20,7 @@ const csv = (v) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-export function Providers({ user, result, params }) {
+export function Providers({ user, result, params, adFree = false }) {
   const { providers, facets, total, featured } = result;
   const has = csv(params.has);
   const category = csv(params.category);
@@ -165,9 +165,13 @@ export function Providers({ user, result, params }) {
           </header>
           <Featured items={featured} />
           <div class="provider-grid">
-            {withAds(providers, (p) => (
-              <ProviderCard p={p} />
-            ))}
+            {withAds(
+              providers,
+              (p) => (
+                <ProviderCard p={p} />
+              ),
+              { hidden: adFree },
+            )}
           </div>
           <AgentPanel
             agent={{
