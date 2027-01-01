@@ -30,7 +30,7 @@ const SORT_LABELS = {
   name: 'Name',
 };
 
-export function Servers({ user, result, page, params }) {
+export function Servers({ user, result, page, params, adFree = false }) {
   const { query, chips, total, facets, servers, agent, limit } = result;
   const title = chips.length ? chips.map((c) => c.label).join(' · ') : 'All servers';
   return (
@@ -110,9 +110,13 @@ export function Servers({ user, result, page, params }) {
             </div>
           ) : (
             <div class="unit-list">
-              {withAds(servers, (s) => (
-                <Unit s={s} />
-              ))}
+              {withAds(
+                servers,
+                (s) => (
+                  <Unit s={s} />
+                ),
+                { hidden: adFree },
+              )}
             </div>
           )}
           <Pager page={page} limit={limit} total={total} params={params} />

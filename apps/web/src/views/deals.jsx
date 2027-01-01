@@ -3,7 +3,7 @@ import { ago } from './home.jsx';
 import { Layout } from './Layout.jsx';
 import { AgentPanel, withAds } from './parts.jsx';
 
-export function Deals({ user, deals }) {
+export function Deals({ user, deals, adFree = false }) {
   return (
     <Layout
       user={user}
@@ -33,7 +33,7 @@ export function Deals({ user, deals }) {
               </span>
             </li>
           ),
-          { as: 'li' },
+          { as: 'li', hidden: adFree },
         )}
       </ul>
       <AgentPanel
