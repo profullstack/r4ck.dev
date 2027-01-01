@@ -54,7 +54,7 @@
         "@profullstack/redeem-credits": "0.2.0",
         "@profullstack/throttle": "^0.4.0",
         "@profullstack/webhooks": "0.2.1",
-        "@profullstack/x402-gateway": "^0.24.0",
+        "@profullstack/x402-gateway": "^0.25.0",
         "@r4ck/auth": "workspace:*",
         "@r4ck/config": "workspace:*",
         "@r4ck/core": "workspace:*",
@@ -246,7 +246,7 @@
 
     "@profullstack/x402-client": ["@profullstack/x402-client@0.4.1", "", { "dependencies": { "@noble/curves": "^2.4.0", "@noble/hashes": "^2.4.0", "@profullstack/sealed-secrets": "^0.1.0" }, "bin": { "x402": "bin/x402.js" } }, "sha512-ArtNLlFtI3pspfes8v4eUVrdcZg2YACJIFvagpgr7awxivrpQsGPlcdtDpMhXV5Qkj2zrafM/wSIuzrhHV9aZA=="],
 
-    "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.24.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-ftOUsk6lWK/LNCtGc4vYjjlyTcfWIuctHD+RhBCYRGH+dMB8Ac1U4DuIk1Ql7XG8stEe3lrl8w/+BzI4OZ6SBw=="],
+    "@profullstack/x402-gateway": ["@profullstack/x402-gateway@0.25.0", "", { "dependencies": { "@profullstack/keys": "^0.1.0" } }, "sha512-xgHkJwy3fm1troFXgJJF0iPNksXtdH1JXsIJbmWAeArsdR4Zdy9SpUXD9ee3uGM1PJCXZl2Y5jxXgJpvcg+w+Q=="],
 
     "@r4ck/auth": ["@r4ck/auth@workspace:packages/auth"],
 
